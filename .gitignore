@@ -23,3 +23,9 @@ app/node_modules/
 app/src-tauri/target/
 app/src-tauri/gen/
 .DS_Store
+
+# --- Тесты: отчёты содержат реальные письма, в git идёт только история ---
+/tests/results/*
+!/tests/results/history.tsv
+/tests/baseline/
+/node_modules

@@ -124,6 +124,8 @@ if [[ $CHECK_ONLY -eq 1 ]]; then
   [[ -d app/node_modules ]] && ok "app/node_modules на месте" || warn "app/node_modules нет — нужен npm install"
 else
   (cd app && npm install >/dev/null 2>&1) && ok "зависимости приложения установлены" || bad "npm install в app/ упал"
+  # tests/ лежат в корне и импортируют те же пакеты — без симлинка Node их не найдёт
+  ln -sfn app/node_modules node_modules && ok "node_modules связан с корнем (для tests/)"
   if [[ $BUILD -eq 1 ]] && command -v cargo >/dev/null 2>&1; then
     echo "  собираю .app (первая сборка занимает несколько минут)…"
     if (cd app && npm run build >/dev/null 2>&1); then
