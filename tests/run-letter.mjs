@@ -10,18 +10,17 @@
 //
 // Дорого: каждое письмо — отдельная сессия модели. По умолчанию три вакансии.
 
-import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import { parse as parseYaml } from "yaml";
-import { lintLetter } from "../app/scripts/lint-letter.mjs";
+import { lintLetter } from "../src/domain/letter/lint.mjs";
+import { readAll } from "../src/adapters/storage/registry.mjs";
 import { writeReport } from "./lib/report.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 const arg = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.split("=")[1];
 
-const registry = parseYaml(readFileSync(join(REPO, "data/vacancies-registry.yaml"), "utf8")) ?? [];
+const registry = readAll();
 
 /** Выбор вакансий: явные id или разнообразная выборка по темам. */
 function pickVacancies() {
@@ -65,7 +64,7 @@ for (const v of vacancies) {
 Резюме — \`resume.md\`, контакты и пороги — \`config.yaml\`.
 
 Перечитай скилл hh-letter целиком: разделы Letter shape, Density, Openers, Voice, Gate 1.
-Прогони черновик через Gate 1 (\`./scripts/lint-letter.sh -\`) и правь, пока не вернёт код 0.
+Прогони черновик через Gate 1 (\`./bin/lint-letter.sh -\`) и правь, пока не вернёт код 0.
 
 Верни ТОЛЬКО текст письма, без YAML, без пояснений, без служебных блоков.`;
 

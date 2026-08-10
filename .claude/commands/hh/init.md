@@ -3,12 +3,12 @@ description: Первичная настройка - заполнить config.y
 argument-hint: "[путь к резюме (pdf/docx/md/txt) | ссылка на резюме hh.ru | просто текст резюме]"
 ---
 
-Fill `config.yaml` and `resume.md` from the user's CV. Arguments: `$ARGUMENTS`
+Fill `config/config.yaml` and `config/resume.md` from the user's CV. Arguments: `$ARGUMENTS`
 
-Both files are private (git-ignored) and are the input for every other stage: `config.yaml`
-drives search and matching, `resume.md` is the only source of facts for cover letters.
+Both files are private (git-ignored) and are the input for every other stage: `config/config.yaml`
+drives search and matching, `config/resume.md` is the only source of facts for cover letters.
 
-**Never invent facts.** Everything written into `resume.md` must come from the CV the user
+**Never invent facts.** Everything written into `config/resume.md` must come from the CV the user
 gave you. A metric you cannot find is not written — letters cite these numbers verbatim.
 
 ## Step 0 — Get the CV
@@ -38,7 +38,7 @@ Pull out, and write down what you could NOT find:
 | Frontend technologies | `matching.frontend_stack` |
 | Secondary / touched-once technologies | `matching.acceptable_secondary` |
 | Years of experience | `matching.recheck.max_experience_years` |
-| Achievements with numbers | `resume.md` → «Достижения с метриками» |
+| Achievements with numbers | `config/resume.md` → «Достижения с метриками» |
 
 ## Step 2 — Settle what a CV never contains
 
@@ -68,7 +68,7 @@ Start from `config.yaml.example`, keeping ALL its comments and structure, and su
 values. Never write a placeholder (`Имя Фамилия`, `@username`, `+00-00-00-00-00`) into the
 real file — an unfilled contact goes into every letter.
 
-If `config.yaml` already exists: do NOT overwrite it silently. Show the user the diff of what
+If `config/config.yaml` already exists: do NOT overwrite it silently. Show the user the diff of what
 you would change and ask.
 
 ## Step 4 — Write resume.md
@@ -91,4 +91,4 @@ Re-read both files, then report in Russian:
 1. What was filled in, in one line each (`signature`, `resume_title`, contacts, stack).
 2. What you could NOT find and left as is — explicitly, as a list of what to fill by hand.
 3. The next step: `/hh:login` if the browser session was never set up, otherwise
-   `./hhru-jobs --dry-run --verbose` for a trial run without real applications.
+   `./bin/hh-jobs --dry-run --verbose` for a trial run without real applications.

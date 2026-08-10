@@ -5,18 +5,18 @@ description: "Write concise, tailored Russian hh.ru cover letters from a vacancy
 
 # hh.ru Cover Letter
 
-Candidate data: `resume.md` ("Достижения с метриками" section). Contacts, signature, and all
-validation thresholds below: `config.yaml` → `letter_validation` (and top-level `contacts` /
+Candidate data: `config/resume.md` ("Достижения с метриками" section). Contacts, signature, and all
+validation thresholds below: `config/config.yaml` → `letter_validation` (and top-level `contacts` /
 `signature`).
 
 **Letters are ALWAYS written in Russian.**
 
 ## Mode switch — read this FIRST
 
-`config.yaml` → `letter.mode` decides who writes the letter:
+`config/config.yaml` → `letter.mode` decides who writes the letter:
 
 - **`template`** — no AI writing. Read the file at `letter.template` (default
-  `templates/letter.md`), substitute its variables, pick exactly ONE experience block by the
+  `config/letter-template.md`), substitute its variables, pick exactly ONE experience block by the
   vacancy topic, and output the result. **Skip the whole validation pipeline below** (the
   template text is human-written; re-running gates on it only invites pointless rewrites).
   Still enforce: contacts/signature byte-for-byte, no invented facts, letter in Russian.
@@ -35,7 +35,7 @@ A recruiter sees the first two or three lines in the response list — the rest 
 those lines earn it. So the whole letter is 3 short paragraphs, and the first one carries the
 point.
 
-Evidence selection: pick ONE achievement from `resume.md` closest to the vacancy's main task.
+Evidence selection: pick ONE achievement from `config/resume.md` closest to the vacancy's main task.
 One. Do not add a second one "for weight" — that is what turns a letter into a patch note.
 
 ## Letter shape
@@ -55,7 +55,7 @@ One. Do not add a second one "for weight" — that is what turns a letter into a
 Гитлаб: <contacts.portfolio>
 ```
 
-Substitute `<contacts.*>` from `config.yaml` byte-for-byte. Phone only when the vacancy
+Substitute `<contacts.*>` from `config/config.yaml` byte-for-byte. Phone only when the vacancy
 explicitly asks for it — on hh the recruiter answers in the response chat.
 
 If the recruiter's name is in the vacancy, «Добрый день, <Имя>!» is better than «Добрый день!».
@@ -74,7 +74,7 @@ Fifteen technical terms across four sentences is a patch note, not a message. Na
 the way you would say it out loud: «Laravel, Postgres, очереди» — not
 «PHP, Laravel, PostgreSQL, Redis, RabbitMQ, Docker».
 
-`scripts/lint-letter.sh` enforces these limits mechanically — see Gate 1 below.
+`bin/lint-letter.sh` enforces these limits mechanically — see Gate 1 below.
 
 ## Openers
 
@@ -110,11 +110,11 @@ must not start with the same construction.
   «Если интересно, расскажу подробнее» is enough.
 
 ## Drafting rules
-- Read the vacancy, `resume.md`, and `config.yaml` before drafting. Pick one main overlap:
-  match the vacancy's core topic to an achievement in the same topic from `resume.md` (e.g.
+- Read the vacancy, `config/resume.md`, and `config/config.yaml` before drafting. Pick one main overlap:
+  match the vacancy's core topic to an achievement in the same topic from `config/resume.md` (e.g.
   payments → payment-integration achievement; high-load → performance/scaling achievement);
   for a fullstack vacancy, pick an achievement using technologies from `matching.frontend_stack`.
-  Never invent metrics or responsibilities absent from `resume.md`.
+  Never invent metrics or responsibilities absent from `config/resume.md`.
 - Open per the «Openers» section above: a short human entry sentence tied to a role
   requirement or task, never the «Откликаюсь…» formula and never generic interest in the vacancy.
 - Ground the letter in ONE concrete anchor: a project, a task or a constraint from the vacancy.
@@ -146,7 +146,7 @@ output the best draft with `validation_warning: <what failed>` in the YAML.
 ### Gate 1 — Stop-list and density (deterministic, no LLM)
 
 ```bash
-printf '%s' "<letter>" | ./scripts/lint-letter.sh -
+printf '%s' "<letter>" | ./bin/lint-letter.sh -
 ```
 
 Exit code 0 — clean. Non-zero — the script prints every violation with the offending quote:
@@ -177,7 +177,7 @@ Every item below must hold:
 - `letter_validation.required_tech_mentions` overlapping technologies from the vacancy are
   named explicitly
 - the letter contains one specific, truthful connection to the vacancy description
-- the X-Y-Z achievement is drawn from `resume.md` (metrics not invented)
+- the X-Y-Z achievement is drawn from `config/resume.md` (metrics not invented)
 - the body contains at least two concrete anchors from the resume or vacancy
 - the opening is not generic, does NOT start with «Откликаюсь на вакансию/позицию …», and
   (in a batch run) does not repeat the opener pattern of the other letters in the same run;

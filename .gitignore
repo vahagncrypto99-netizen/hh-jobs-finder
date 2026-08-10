@@ -2,14 +2,14 @@
 # Комментарии только на отдельной строке: в хвосте паттерна `#` не начинает
 # комментарий и становится частью самого паттерна.
 
-# контакты, подпись, фильтры (есть config.yaml.example)
-config.yaml
-# резюме (есть resume.md.example)
-resume.md
-# шаблон письма с твоими фактами (есть templates/letter.md.example)
-templates/letter.md
-# генерируется scheduler/install.sh из .example (абсолютные пути машины)
-scheduler/com.hh-jobs.plist
+# контакты, подпись, фильтры (есть config/config.yaml.example)
+config/config.yaml
+# резюме (есть config/resume.md.example)
+config/resume.md
+# шаблон письма с твоими фактами (есть config/letter-template.md.example)
+config/letter-template.md
+# генерируется bin/install-schedule.sh из .example (абсолютные пути машины)
+config/launchd.plist
 
 # --- Данные прогонов: вакансии, письма, отчёты, логи ---
 /data/*
@@ -19,13 +19,13 @@ scheduler/com.hh-jobs.plist
 
 # --- Сборка и кеши ---
 .playwright-mcp/
-app/node_modules/
-app/src-tauri/target/
-app/src-tauri/gen/
+node_modules/
+desktop/node_modules/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
 .DS_Store
 
 # --- Тесты: отчёты содержат реальные письма, в git идёт только история ---
 /tests/results/*
 !/tests/results/history.tsv
 /tests/baseline/
-/node_modules

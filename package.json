@@ -1,0 +1,18 @@
+{
+  "name": "hh-jobs",
+  "version": "0.1.0",
+  "description": "Пайплайн авто-откликов hh.ru: домен, адаптеры, сценарии",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "eslint src tests eslint.config.js",
+    "test": "./tests/run.sh"
+  },
+  "dependencies": {
+    "playwright-core": "^1.62.1",
+    "yaml": "^2.9.0"
+  },
+  "devDependencies": {
+    "eslint": "^9.39.5"
+  }
+}

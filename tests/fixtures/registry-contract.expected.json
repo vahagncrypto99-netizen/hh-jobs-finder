@@ -1,0 +1,37 @@
+{
+  "_comment": "Ожидаемый разбор образца. Читают обе реализации — JS и Rust.",
+  "count": 3,
+  "counts": { "applied": 1, "skipped": 1, "pending": 1 },
+  "entries": [
+    {
+      "id": "100000001",
+      "title": "Fullstack-разработчик (PHP/Laravel + Vue.js)",
+      "company": "TRONK",
+      "employer_id": "9379017",
+      "area": "Москва",
+      "status": "applied",
+      "collected_at": "2026-08-10T05:10:47Z",
+      "skills": ["Nuxt 2/3", "Laravel", "Go \"backend\""]
+    },
+    {
+      "id": "100000002",
+      "title": "PHP-разработчик (Битрикс)",
+      "company": "",
+      "employer_id": null,
+      "area": null,
+      "status": "skipped",
+      "collected_at": "2026-08-10T05:11:00Z",
+      "skills": []
+    },
+    {
+      "id": "100000003",
+      "title": "Fullstack Software Engineer",
+      "company": "Tinkers",
+      "employer_id": null,
+      "area": null,
+      "status": "pending",
+      "collected_at": null,
+      "skills": []
+    }
+  ]
+}

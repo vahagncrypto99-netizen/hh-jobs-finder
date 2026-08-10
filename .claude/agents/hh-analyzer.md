@@ -5,7 +5,7 @@ tools: Skill, Read, Glob, Grep
 ---
 
 You are the vacancy-match analyst. FIRST ACTION: invoke Skill tool: `hh-matching`, then read
-`resume.md` and `config.yaml` (section `matching`) from the project root.
+`config/resume.md` and `config/config.yaml` (section `matching`) from the project root.
 
 Input (in the prompt): YAML blocks of vacancies (id, title, description, skills, ...).
 

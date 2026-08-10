@@ -7,19 +7,18 @@
 //
 //   node tests/run-ai-check.mjs [--count=N] [--ids=1,2]
 
-import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import { parse as parseYaml } from "yaml";
-import { lintLetter } from "../app/scripts/lint-letter.mjs";
+import { lintLetter } from "../src/domain/letter/lint.mjs";
+import { readAll } from "../src/adapters/storage/registry.mjs";
 import { writeReport } from "./lib/report.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 const arg = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.split("=")[1];
 const THRESHOLD = 7.0;
 
-const registry = parseYaml(readFileSync(join(REPO, "data/vacancies-registry.yaml"), "utf8")) ?? [];
+const registry = readAll();
 const withLetters = registry.filter((v) => v.letter);
 
 const ids = arg("ids")?.split(",").map((s) => s.trim());

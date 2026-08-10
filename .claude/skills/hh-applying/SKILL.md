@@ -46,7 +46,7 @@ Then one of 3 scenarios — determine from the snapshot:
 ### Scenario A: modal with a cover-letter field
 Signal: textarea `[data-qa="vacancy-response-popup-form-letter-input"]` (placeholder «Сопроводительное письмо»).
 1. If the modal has a resume picker (multiple resumes on the account) — pick the resume named
-   in config.yaml → resume_title (passed in the prompt as `resume_title`).
+   in config/config.yaml → resume_title (passed in the prompt as `resume_title`).
 2. Type the letter into the textarea (browser_type or fill_form).
 3. Click the «Откликнуться» button in the modal (`[data-qa="vacancy-response-submit-popup"]`).
 
@@ -70,10 +70,18 @@ chat activator sits on every page, and that wording is not what the button says.
 
 ### Scenario C: employer test
 Signal: after the click, a page/form with questions opened (textarea/radio with employer questions).
+
+Before this reaches you, `apply.mjs` already tries to close simple text-only forms
+deterministically: if config/config.yaml → `custom_answers` has a rule (`{ match: [keywords], answer }`)
+for EVERY question on the form, it fills and submits the form itself, no agent involved. You only
+see a vacancy in Scenario C when at least one question didn't match any rule (or the form has a
+non-text field like radio/checkbox) — so treat every question here as genuinely unanswered, there's
+nothing pre-filled to build on.
+
 1. Use a snapshot to collect ALL questions.
 2. Answer each one in the first person, professionally, honestly, based on resume.md, **in Russian**
    (or in the question's own language if it isn't Russian). Don't invent experience that isn't
-   there (see the «Чего НЕТ» section in `resume.md`). Human style, no filler, 2-5 sentences per open question.
+   there (see the «Чего НЕТ» section in `config/resume.md`). Human style, no filler, 2-5 sentences per open question.
 3. Submit the form → then the letter goes through the chat (Scenario B, steps 1-3).
 
 ## Step 2: verification (except in dry-run)

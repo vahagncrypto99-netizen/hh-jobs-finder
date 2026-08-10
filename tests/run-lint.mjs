@@ -6,17 +6,16 @@
 //
 //   node tests/run-lint.mjs [--limit=N]
 
-import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parse as parseYaml } from "yaml";
-import { lintLetter } from "../app/scripts/lint-letter.mjs";
+import { lintLetter } from "../src/domain/letter/lint.mjs";
+import { readAll } from "../src/adapters/storage/registry.mjs";
 import { writeReport } from "./lib/report.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 const limit = Number(process.argv.find((a) => a.startsWith("--limit="))?.split("=")[1]) || Infinity;
 
-const registry = parseYaml(readFileSync(join(REPO, "data/vacancies-registry.yaml"), "utf8")) ?? [];
+const registry = readAll();
 const letters = registry.filter((v) => v.letter).slice(0, limit);
 
 if (!letters.length) {

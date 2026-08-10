@@ -50,7 +50,7 @@ Skip: `id` already in known_ids; `responded: true` (already applied); `discarded
 ## Pagination
 Parameter `&page=N`, 0-indexed. Keep going through pages until `count` new vacancies are
 collected, or a page returns 0 cards (end of results). Maximum `parsing.max_pages` pages (see
-`config.yaml`) — guards against looping forever.
+`config/config.yaml`) — guards against looping forever.
 
 ## Vacancy page (for each new vacancy)
 Navigate to `url`, wait for `[data-qa="vacancy-title"]` (browser_wait_for on the vacancy text, or evaluate-polling), then evaluate:

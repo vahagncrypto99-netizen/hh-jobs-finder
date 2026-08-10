@@ -13,7 +13,7 @@ for a in "$@"; do
 done
 
 command -v node >/dev/null 2>&1 || { echo "не найден node — запусти ./install.sh"; exit 1; }
-[[ -f data/vacancies-registry.yaml ]] || { echo "нет реестра вакансий — тесты идут на реальных данных, сначала сделай прогон"; exit 1; }
+[[ "$SUITE" == "architecture" || "$SUITE" == "contract" || "$SUITE" == "domain" || -f data/vacancies-registry.yaml ]] || { echo "нет реестра вакансий — тесты идут на реальных данных, сначала сделай прогон"; exit 1; }
 
 run() { echo; echo "── $1 ──"; node "tests/run-$1.mjs" ${ARGS[@]+"${ARGS[@]}"}; }
 
@@ -21,8 +21,12 @@ case "${SUITE:-all}" in
   lint)     run lint ;;
   letter)   run letter ;;
   ai-check) run ai-check ;;
-  all)      run lint; run letter; run ai-check ;;
+  prefilter) run prefilter ;;
+  architecture) run architecture ;;
+  contract) run contract ;;
+  domain)   run domain ;;
+  all)      run architecture; run contract; run domain; run lint; run letter; run ai-check; run prefilter ;;
   history)  node tests/show-history.mjs ${ARGS[@]+"${ARGS[@]}"} ;;
   accept)   node tests/accept.mjs ${ARGS[@]+"${ARGS[@]}"} ;;
-  *) echo "неизвестная сюита: $SUITE"; echo "есть: lint | letter | ai-check | all | history | accept"; exit 1 ;;
+  *) echo "неизвестная сюита: $SUITE"; echo "есть: architecture | contract | domain | lint | letter | ai-check | prefilter | all | history | accept"; exit 1 ;;
 esac

@@ -1,0 +1,46 @@
+# Эталонный образец реестра: по нему сверяются ОБА разборщика — JS
+# (src/adapters/storage/registry.mjs) и Rust (desktop/src-tauri/src/registry.rs).
+# Здесь собраны все формы записи, которые встречаются в бою.
+- id: "100000001"
+  url: https://hh.ru/vacancy/100000001
+  title: "Fullstack-разработчик (PHP/Laravel + Vue.js)"
+  company: "TRONK"
+  employer_id: "9379017"
+  salary: "от 150 000 до 180 000 ₽ за месяц, на руки"
+  experience: "3–6 лет"
+  work_format: "удалённо"
+  area: "Москва"
+  employment: "Полная занятость"
+  skills: ["Nuxt 2/3", Laravel, "Go \"backend\""]
+  description: "Тут внутри описания встречаются status: applied и skills: [X] — они не должны подменять поля записи"
+  collected_at: "2026-08-10T05:10:47Z"
+  status: applied
+  applied_at: "2026-08-10T06:00:00Z"
+  letter: |
+    Добрый день!
+
+    Строка письма с двоеточием: она не поле записи.
+    status: и это тоже не поле.
+
+# Отсев по карточке выдачи: страница не открывалась, поэтому ни навыков,
+# ни описания, ни компании у записи нет — и подставлять их нельзя.
+- id: "100000002"
+  url: https://hh.ru/vacancy/100000002
+  title: "PHP-разработчик (Битрикс)"
+  collected_at: "2026-08-10T05:11:00Z"
+  status: skipped
+  verdict_reason: "в заголовке фреймворк «Битрикс» — из framework_blacklist"
+  verdict_by: prefilter
+
+# Запись, собранная до появления новых полей: ни даты сбора, ни города.
+- id: "100000003"
+  url: https://hh.ru/vacancy/100000003
+  title: Fullstack Software Engineer
+  company: Tinkers
+  salary: null
+  experience: "3–6 лет"
+  work_format: "Удалённо"
+  area: null
+  skills: []
+  description: "..."
+  status: pending

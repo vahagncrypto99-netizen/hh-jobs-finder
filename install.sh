@@ -120,19 +120,23 @@ fi
 # ---------- 4. приложение ----------
 step "Приложение hh-jobs"
 
+# Зависимости разведены по владельцам: пайплайн (src/, tests/) держит свои в
+# корне, приложение — свой Tauri CLI у себя. Симлинк node_modules из корня в
+# app/, который стоял тут раньше, был следствием того, что логика пайплайна
+# лежала внутри папки приложения; теперь он не нужен.
 if [[ $CHECK_ONLY -eq 1 ]]; then
-  [[ -d app/node_modules ]] && ok "app/node_modules на месте" || warn "app/node_modules нет — нужен npm install"
+  [[ -d node_modules ]] && ok "node_modules пайплайна на месте" || warn "node_modules нет — нужен npm install"
+  [[ -d desktop/node_modules ]] && ok "desktop/node_modules на месте" || warn "desktop/node_modules нет — нужен npm install"
 else
-  (cd app && npm install >/dev/null 2>&1) && ok "зависимости приложения установлены" || bad "npm install в app/ упал"
-  # tests/ лежат в корне и импортируют те же пакеты — без симлинка Node их не найдёт
-  ln -sfn app/node_modules node_modules && ok "node_modules связан с корнем (для tests/)"
+  npm install >/dev/null 2>&1 && ok "зависимости пайплайна установлены" || bad "npm install в корне упал"
+  (cd desktop && npm install >/dev/null 2>&1) && ok "зависимости приложения установлены" || bad "npm install в desktop/ упал"
   if [[ $BUILD -eq 1 ]] && command -v cargo >/dev/null 2>&1; then
     echo "  собираю .app (первая сборка занимает несколько минут)…"
-    if (cd app && npm run build >/dev/null 2>&1); then
-      APP_PATH="$(find app/src-tauri/target/release/bundle -name '*.app' -maxdepth 3 2>/dev/null | head -1)"
-      ok "собрано: ${APP_PATH:-app/src-tauri/target/release/bundle}"
+    if (cd desktop && npm run build >/dev/null 2>&1); then
+      APP_PATH="$(find desktop/src-tauri/target/release/bundle -name '*.app' -maxdepth 3 2>/dev/null | head -1)"
+      ok "собрано: ${APP_PATH:-desktop/src-tauri/target/release/bundle}"
     else
-      warn "сборка .app не удалась — приложение всё равно работает через 'cd app && npm run dev'"
+      warn "сборка .app не удалась — приложение всё равно работает через 'cd desktop && npm run dev'"
     fi
   fi
 fi
@@ -143,7 +147,7 @@ step "Планировщик"
 if launchctl list 2>/dev/null | grep -q com.hh-jobs; then
   ok "launchd-агент загружен"
 elif [[ $WITH_SCHEDULE -eq 1 ]]; then
-  ./scheduler/install.sh && ok "launchd-агент установлен" || bad "не удалось установить агента"
+  ./bin/install-schedule.sh && ok "launchd-агент установлен" || bad "не удалось установить агента"
 else
   warn "агент не загружен (поставить: ./install.sh --with-schedule или кнопкой в приложении)"
 fi
@@ -151,10 +155,10 @@ fi
 # ---------- 6. авторизация hh.ru ----------
 step "Авторизация hh.ru"
 
-if [[ ! -d app/node_modules/playwright-core ]]; then
+if [[ ! -d node_modules/playwright-core ]]; then
   warn "playwright-core не установлен — проверка входа недоступна"
 else
-  AUTH_OUT=$(./scripts/check-auth.sh 2>&1); AUTH_CODE=$?
+  AUTH_OUT=$(./bin/check-auth.sh 2>&1); AUTH_CODE=$?
   case $AUTH_CODE in
     0) ok "вход на hh.ru активен" ;;
     2) warn "входа нет — выполни один раз: claude → /hh:login" ;;
@@ -167,4 +171,4 @@ if [[ $FAILED -eq 1 ]]; then
   echo "Есть проблемы (✗ выше) — исправь и запусти снова."
   exit 1
 fi
-echo "Готово. Запуск приложения: cd app && npm run dev"
+echo "Готово. Запуск приложения: cd desktop && npm run dev"
