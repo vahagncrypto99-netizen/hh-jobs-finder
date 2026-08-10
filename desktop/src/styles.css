@@ -894,27 +894,143 @@ label.card-row {
 #log-row { padding-top: 0; }
 #log-row .log { margin: 0; width: 100%; }
 
-/* Живая лента активности: что пайплайн делает прямо сейчас. */
-.activity {
+/* От ленты остаётся одна строка: видно, что агент жив, а место под ней
+   принадлежит самим вакансиям. Полный лог — по кнопке Log. */
+.activity-line {
   width: 100%;
-  max-height: 168px;
-  overflow-y: auto;
-  font-size: 11.5px;
-  line-height: 1.55;
+  font-size: 11px;
+  line-height: 1.45;
   color: var(--muted);
-}
-.activity .ev {
-  padding: 1px 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Самая свежая строка — то, что происходит сейчас. */
-.activity .ev:last-child { color: var(--text); }
-/* Заголовки стадий (строки, начинающиеся с ▸) выделяются. */
-.activity .ev.stage { color: var(--text-dim); font-weight: 600; margin-top: 3px; }
-.activity::-webkit-scrollbar { width: 6px; }
-.activity::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
+
+/* Заголовок группы с управлением справа: селектор периода, фильтр статуса. */
+.group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 7px;
+}
+.group-head .group-title { margin: 0 2px; }
+.select--inline {
+  flex: none; /* .select растягивается по строке — в заголовке это не нужно */
+  height: 22px;
+  padding: 0 20px 0 7px;
+  font-size: 11px;
+  background-position: right 5px center;
+}
+
+/* Сегментированный переключатель — фильтр списка по статусу. */
+.seg {
+  display: flex;
+  gap: 1px;
+  padding: 1px;
+  background: var(--fill);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.seg-btn {
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-family: inherit;
+  padding: 2px 7px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.seg-btn:hover { color: var(--text-dim); }
+.seg-btn.active {
+  background: var(--fill-press);
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* Список вакансий выбранного окна — главный вывод панели. */
+.vacancy-list {
+  max-height: 260px;
+  overflow-y: auto;
+}
+.vacancy-list::-webkit-scrollbar { width: 6px; }
+.vacancy-list::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
+
+.vac {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line-soft);
+  cursor: pointer;
+}
+.vac:last-child { border-bottom: none; }
+.vac:hover { background: var(--fill-hover); }
+.vac:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.vac-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.vac-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vac:hover .vac-title { color: var(--accent); }
+
+.vac-status {
+  flex: none;
+  font-size: 9.5px;
+  color: var(--muted);
+  text-transform: lowercase;
+}
+.vac-status::before {
+  content: "●";
+  margin-right: 3px;
+  color: var(--line);
+}
+.vac-status.applied { color: var(--text-dim); }
+.vac-status.applied::before { color: var(--green); }
+.vac-status.matched::before { color: var(--accent); }
+.vac-status.failed::before { color: #ff453a; }
+
+.vac-meta,
+.vac-salary {
+  font-size: 10.5px;
+  color: var(--muted);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vac-salary { color: var(--text-dim); }
+
+.vac-skills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 5px;
+}
+.vac-skills span {
+  font-size: 9.5px;
+  line-height: 1.5;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--fill);
+  color: var(--text-dim);
+}
+.vac-skills .more { background: none; color: var(--muted); }
+
+.vac-empty {
+  padding: 16px 12px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--muted);
+}
 
 /* Индикатор работы: точка пульсирует, пока идёт прогон. */
 .dot-badge.busy::before { animation: pulse 1.15s ease-in-out infinite; }

@@ -1,7 +1,7 @@
 {
   "name": "hh-jobs-app",
   "version": "0.1.0",
-  "description": "Mini control app for the hh.ru auto-apply pipeline: scheduler + config.yaml settings",
+  "description": "Menu-bar приложение управления пайплайном: расписание и настройки",
   "type": "module",
   "scripts": {
     "tauri": "tauri",
@@ -10,9 +10,5 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"
-  },
-  "dependencies": {
-    "playwright-core": "^1.62.1",
-    "yaml": "^2.9.0"
   }
 }

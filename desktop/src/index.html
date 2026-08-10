@@ -73,7 +73,17 @@
           </div>
 
           <div class="settings-group" id="progress-group">
-            <span class="group-title" id="progress-title">Progress</span>
+            <div class="group-head">
+              <span class="group-title" id="progress-title">Progress</span>
+              <select id="f-dashboard-period" class="select select--inline">
+                <option value="run">Текущий прогон</option>
+                <option value="today">Сегодня</option>
+                <option value="3d">3 дня</option>
+                <option value="7d">Неделя</option>
+                <option value="30d">Месяц</option>
+                <option value="all">Всё время</option>
+              </select>
+            </div>
             <div class="card">
               <div class="card-row">
                 <span class="card-label" id="stage-label">Idle</span>
@@ -88,11 +98,23 @@
               <div class="card-row card-row--column" id="bar-row">
                 <div class="bar"><div class="bar-fill" id="bar-fill"></div></div>
                 <div class="bar-label" id="bar-label"></div>
+                <div class="activity-line hidden" id="activity-line"></div>
               </div>
+            </div>
+            <p class="hint hidden" id="undated-hint"></p>
+          </div>
 
-              <div class="card-row card-row--column hidden" id="activity-row">
-                <div id="activity" class="activity"></div>
+          <div class="settings-group" id="vacancies-group">
+            <div class="group-head">
+              <span class="group-title">Vacancies<span id="vacancies-count"></span></span>
+              <div class="seg" id="vacancy-filter">
+                <button class="seg-btn active" data-status="all">Все</button>
+                <button class="seg-btn" data-status="applied">Отклики</button>
+                <button class="seg-btn" data-status="skipped">Отсеяно</button>
               </div>
+            </div>
+            <div class="card">
+              <div id="vacancy-list" class="vacancy-list"></div>
             </div>
           </div>
 

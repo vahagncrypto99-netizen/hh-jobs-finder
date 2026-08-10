@@ -14,6 +14,7 @@ const FIELDS = [
   ["f-snippets", "enable_snippets", "bool"],
   ["f-workers", "workers", "num"],
   ["f-count", "count", "num"],
+  ["f-dashboard-period", "dashboard_period", "str"],
 ];
 
 // Everything auto-saves; these debounces decide how soon. The schedule waits
@@ -26,6 +27,9 @@ let scheduleSaveTimer = null;
 let lastMtime = 0; // config.yaml mtime as currently rendered in the form
 let lastSetupMessage = null; // so an import result is announced once, not every poll
 let wasRunning = false; // to catch the moment a run ends, whatever started it
+let statusFilter = "all"; // vacancy list: all | applied | skipped — UI state, not config
+let lastPeriod = null; // period the list was last built for
+let lastRegistryMtime = -1; // so the list is re-fetched only when the registry moves
 
 // ---------- status line (footer) ----------
 let statusTimer = null;
@@ -261,32 +265,168 @@ function renderProgressBar(p, running) {
       : "no vacancies in this run";
 }
 
-/// The activity feed is rebuilt only when it actually changed, so the panel
-/// does not flicker and keeps the user's scroll position between polls.
-let lastActivity = "";
-function renderActivity(lines) {
-  const row = $("activity-row");
-  if (!lines.length) {
-    row.classList.add("hidden");
+/// What the pipeline is doing right now, in one line. The full feed lives in
+/// the log file — down here the space belongs to the vacancies themselves.
+function renderActivityLine(lines) {
+  const el = $("activity-line");
+  const last = lines.length ? lines[lines.length - 1] : "";
+  el.textContent = last;
+  el.classList.toggle("hidden", !last);
+}
+
+// ---------- vacancy list ----------
+
+const MAX_SKILLS = 5;
+const STATUS_LABEL = {
+  applied: "отклик",
+  matched: "подошла",
+  skipped: "отсеяна",
+  failed: "ошибка",
+  pending: "в очереди",
+};
+
+/// Russian plural for a count: 1 запись, 2 записи, 5 записей.
+function plural(n, one, few, many) {
+  const tens = n % 100;
+  if (tens > 10 && tens < 20) return many;
+  const ones = n % 10;
+  if (ones === 1) return one;
+  if (ones >= 2 && ones <= 4) return few;
+  return many;
+}
+
+/// One vacancy card. Built node by node rather than from an HTML string: the
+/// text comes from hh.ru through an agent-written registry, and it must never
+/// be able to turn into markup here.
+function vacancyRow(v) {
+  const row = document.createElement("article");
+  row.className = "vac";
+
+  if (v.url) {
+    row.tabIndex = 0;
+    row.title = v.url;
+    const open = () => invoke("open_url", { url: v.url }).catch(fail);
+    row.addEventListener("click", open);
+    row.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        open();
+      }
+    });
+  }
+
+  const head = document.createElement("div");
+  head.className = "vac-head";
+  const title = document.createElement("span");
+  title.className = "vac-title";
+  title.textContent = v.title || "без названия";
+  const status = document.createElement("span");
+  status.className = `vac-status ${v.status}`;
+  status.textContent = STATUS_LABEL[v.status] || v.status;
+  head.append(title, status);
+
+  const meta = document.createElement("div");
+  meta.className = "vac-meta";
+  meta.textContent = [v.company, v.work_format, v.area, v.experience]
+    .filter(Boolean)
+    .join(" · ");
+
+  row.append(head, meta);
+
+  if (v.salary) {
+    const salary = document.createElement("div");
+    salary.className = "vac-salary";
+    salary.textContent = v.salary;
+    row.appendChild(salary);
+  }
+
+  if (v.skills?.length) {
+    const skills = document.createElement("div");
+    skills.className = "vac-skills";
+    for (const name of v.skills.slice(0, MAX_SKILLS)) {
+      const chip = document.createElement("span");
+      chip.textContent = name;
+      skills.appendChild(chip);
+    }
+    if (v.skills.length > MAX_SKILLS) {
+      const more = document.createElement("span");
+      more.className = "more";
+      more.textContent = `+${v.skills.length - MAX_SKILLS}`;
+      skills.appendChild(more);
+    }
+    row.appendChild(skills);
+  }
+
+  return row;
+}
+
+/// Why the list is empty — the answer differs by window, and "за сегодня"
+/// showing nothing is expected on a registry collected before dates existed.
+function emptyMessage() {
+  if ($("f-dashboard-period").value === "run") {
+    return "Прогон ещё ничего не собрал.";
+  }
+  return statusFilter === "all"
+    ? "За выбранный период вакансий нет."
+    : "За выбранный период таких вакансий нет.";
+}
+
+let lastVacancySignature = null;
+function renderVacancies(items) {
+  const signature = statusFilter + "|" + items.map((v) => `${v.id}:${v.status}`).join(",");
+  if (signature === lastVacancySignature) return;
+  lastVacancySignature = signature;
+
+  $("vacancies-count").textContent = items.length ? ` · ${items.length}` : "";
+
+  const box = $("vacancy-list");
+  box.innerHTML = "";
+  if (!items.length) {
+    const empty = document.createElement("div");
+    empty.className = "vac-empty";
+    empty.textContent = emptyMessage();
+    box.appendChild(empty);
     return;
   }
-  row.classList.remove("hidden");
-
-  const signature = lines.join("\n");
-  if (signature === lastActivity) return;
-  lastActivity = signature;
-
-  const box = $("activity");
-  const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 10;
-  box.innerHTML = "";
-  for (const line of lines) {
-    const el = document.createElement("div");
-    el.className = "ev" + (line.startsWith("▸") ? " stage" : "");
-    el.textContent = line;
-    box.appendChild(el);
-  }
-  if (stick) box.scrollTop = box.scrollHeight;
+  items.forEach((v) => box.appendChild(vacancyRow(v)));
+  box.scrollTop = 0;
 }
+
+async function loadVacancies() {
+  try {
+    const items = await invoke("get_vacancies", {
+      period: $("f-dashboard-period").value || "run",
+      status: statusFilter,
+    });
+    renderVacancies(items);
+  } catch {
+    // backend momentarily unavailable — the next poll retries
+  }
+}
+
+document.querySelectorAll("#vacancy-filter .seg-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document
+      .querySelectorAll("#vacancy-filter .seg-btn")
+      .forEach((b) => b.classList.toggle("active", b === btn));
+    statusFilter = btn.dataset.status;
+    loadVacancies();
+  });
+});
+
+/// Changing the window must feel immediate: the debounced save would hold the
+/// numbers back for a poll or two, and they are the point of the control.
+$("f-dashboard-period").addEventListener("change", async () => {
+  clearTimeout(configSaveTimer);
+  configSaveTimer = null;
+  lastPeriod = $("f-dashboard-period").value;
+  try {
+    await invoke("save_config", { view: collectConfig() });
+  } catch (e) {
+    fail(e);
+  }
+  await Promise.all([loadVacancies(), refresh()]);
+});
 
 $("check-auth").addEventListener("click", async () => {
   try {
@@ -364,7 +504,6 @@ async function refresh(first = false) {
   const stageEl = $("stage-label");
   stageEl.textContent = p.stage;
   stageEl.classList.toggle("busy", running);
-  $("progress-title").textContent = p.since_run ? "Progress — this run" : "Progress — registry total";
   const stats = [
     ["st-found", p.found],
     ["st-analyzed", p.analyzed],
@@ -380,7 +519,7 @@ async function refresh(first = false) {
   $("st-failed-wrap").classList.toggle("hidden", p.failed === 0);
 
   renderProgressBar(p, running);
-  renderActivity(p.activity);
+  renderActivityLine(p.activity);
 
   // A run just ended: say so in the app too. The system notification may be
   // suppressed (macOS blocks them for some unsigned builds), the footer never is.
@@ -409,6 +548,30 @@ async function refresh(first = false) {
     if (first) say("plist: " + s.schedule_error, true);
   } else if (first || (scheduleSaveTimer === null && !isEditing())) {
     renderSchedule(s.schedule);
+  }
+
+  // Last, because both depend on the period selector, and the block above is
+  // what puts config.yaml's value into it.
+  const period = $("f-dashboard-period").value;
+
+  // Entries collected before the registry carried dates can only appear in
+  // "всё время" — say so, or a window reading zero looks like a broken panel.
+  const dateWindow = period !== "run" && period !== "all";
+  const showUndated = dateWindow && p.undated > 0;
+  $("undated-hint").classList.toggle("hidden", !showUndated);
+  if (showUndated) {
+    const word = plural(p.undated, "запись", "записи", "записей");
+    const seen = plural(p.undated, "видна", "видны", "видны");
+    $("undated-hint").textContent =
+      `${p.undated} ${word} без даты сбора — ${seen} только во «Всё время».`;
+  }
+
+  // The list is fetched separately: shipping it on every poll would be tens of
+  // kilobytes of JSON for data that changes a few times per run.
+  if (period !== lastPeriod || s.registry_mtime !== lastRegistryMtime) {
+    lastPeriod = period;
+    lastRegistryMtime = s.registry_mtime;
+    loadVacancies();
   }
 }
 

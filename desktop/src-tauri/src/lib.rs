@@ -1,3 +1,4 @@
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::PathBuf;
@@ -5,7 +6,10 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use tauri::{Manager, State};
 
+mod registry;
 mod tray;
+
+use registry::{Period, Vacancy};
 
 // ---------- paths ----------
 
@@ -13,7 +17,7 @@ fn repo_root() -> PathBuf {
     if let Ok(p) = std::env::var("HHRU_ROOT") {
         return PathBuf::from(p);
     }
-    // app/src-tauri -> app -> repo root
+    // desktop/src-tauri -> desktop -> repo root
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
@@ -21,11 +25,11 @@ fn repo_root() -> PathBuf {
 }
 
 fn config_path() -> PathBuf {
-    repo_root().join("config.yaml")
+    repo_root().join("config/config.yaml")
 }
 
 fn plist_path() -> PathBuf {
-    repo_root().join("scheduler/com.hh-jobs.plist")
+    repo_root().join("config/launchd.plist")
 }
 
 fn manual_log_path() -> PathBuf {
@@ -41,7 +45,7 @@ fn registry_path() -> PathBuf {
 }
 
 fn resume_path() -> PathBuf {
-    repo_root().join("resume.md")
+    repo_root().join("config/resume.md")
 }
 
 fn init_log_path() -> PathBuf {
@@ -53,46 +57,6 @@ fn launchd_log_path() -> PathBuf {
 }
 
 // ---------- run progress ----------
-
-/// Vacancy counts per status, straight from the registry the pipeline writes.
-/// A line scan rather than a YAML parse: the file carries full descriptions
-/// (~300 KB) and this runs on every poll.
-#[derive(Serialize, Clone, Copy, Default, Debug, PartialEq)]
-pub struct RegistryCounts {
-    total: i64,
-    pending: i64,
-    matched: i64,
-    skipped: i64,
-    applied: i64,
-    failed: i64,
-}
-
-fn count_registry(text: &str) -> RegistryCounts {
-    let mut c = RegistryCounts::default();
-    for line in text.lines() {
-        if line.starts_with("- id:") {
-            c.total += 1;
-            continue;
-        }
-        // Only a real key counts: `status:` inside a quoted description never
-        // starts its own line.
-        if let Some(value) = line.trim_start().strip_prefix("status:") {
-            match value.trim() {
-                "pending" => c.pending += 1,
-                "matched" => c.matched += 1,
-                "skipped" => c.skipped += 1,
-                "applied" => c.applied += 1,
-                "failed" => c.failed += 1,
-                _ => {}
-            }
-        }
-    }
-    c
-}
-
-fn registry_counts() -> RegistryCounts {
-    count_registry(&std::fs::read_to_string(registry_path()).unwrap_or_default())
-}
 
 /// Which pipeline stage the log last reported. The conductor dispatches named
 /// subagents, and the stream formatter prints them as `[subagent_type: hh-*]`.
@@ -223,7 +187,7 @@ pub struct Progress {
     stage: String,
     /// Human-readable feed of what the pipeline is doing, oldest first.
     activity: Vec<String>,
-    /// Counts are deltas for the run started from this app; otherwise lifetime.
+    /// The counts describe the run happening now rather than a date window.
     since_run: bool,
     found: i64,
     analyzed: i64,
@@ -231,7 +195,12 @@ pub struct Progress {
     skipped: i64,
     applied: i64,
     failed: i64,
+    /// Every entry in the registry, whatever the selected window.
     total: i64,
+    /// Entries collected before `collected_at` existed. They can only appear in
+    /// the unbounded window, and the panel has to say so — otherwise a "today"
+    /// filter reading zero looks like a bug.
+    undated: i64,
 }
 
 /// The log of the run happening now.
@@ -266,48 +235,53 @@ fn text_after_last_init(text: &str) -> String {
     }
 }
 
-fn progress(state: &RunState, pipe: &PipelineStatus) -> Progress {
-    let now = registry_counts();
-    let baseline = *state.baseline.lock().unwrap();
+/// Entries belonging to the selected window.
+///
+/// `Run` is not a date window: it is "everything this run has touched", which
+/// covers both freshly collected vacancies and the backlog of `pending` entries
+/// a run picks up from previous ones. Without a baseline — the app was started
+/// after the last run — there is no run to speak of, so it reads as the whole
+/// registry, exactly as the panel behaved before.
+fn select<'a>(items: &'a [Vacancy], period: Period, baseline: &Option<registry::Baseline>) -> Vec<&'a Vacancy> {
+    match (period, baseline) {
+        (Period::Run, Some(b)) => items.iter().filter(|v| !b.settled.contains(&v.id)).collect(),
+        (Period::Run, None) => items.iter().collect(),
+        _ => {
+            let cutoff = registry::cutoff(period, Utc::now());
+            items.iter().filter(|v| registry::in_window(v, cutoff)).collect()
+        }
+    }
+}
+
+fn progress(state: &RunState, pipe: &PipelineStatus, period: Period) -> Progress {
+    let items = state.registry.load(&registry_path());
+    let baseline = state.baseline.lock().unwrap().clone();
     let log = read_run_log();
 
     let mut stage = stage_from_log(&log).to_string();
     if stage.is_empty() {
         stage = if pipe.running || pipe.external { "Starting up" } else { "Idle" }.into();
     }
-    let activity = activity_feed(&log, 14);
 
-    match baseline {
-        Some(b) => Progress {
-            stage,
-            activity,
-            since_run: true,
-            found: now.total - b.total,
-            // everything that left `pending` since the run began
-            analyzed: (now.matched + now.skipped + now.applied + now.failed)
-                - (b.matched + b.skipped + b.applied + b.failed),
-            matched: now.matched - b.matched,
-            skipped: now.skipped - b.skipped,
-            applied: now.applied - b.applied,
-            failed: now.failed - b.failed,
-            total: now.total,
-        },
-        None => Progress {
-            stage,
-            activity,
-            since_run: false,
-            found: now.total,
-            analyzed: now.matched + now.skipped + now.applied + now.failed,
-            matched: now.matched,
-            skipped: now.skipped,
-            applied: now.applied,
-            failed: now.failed,
-            total: now.total,
-        },
+    let selected = select(&items, period, &baseline);
+    let c = registry::counts(selected.into_iter());
+
+    Progress {
+        stage,
+        activity: activity_feed(&log, 14),
+        since_run: period == Period::Run && baseline.is_some(),
+        found: c.total,
+        analyzed: c.matched + c.skipped + c.applied + c.failed,
+        matched: c.matched,
+        skipped: c.skipped,
+        applied: c.applied,
+        failed: c.failed,
+        total: items.len() as i64,
+        undated: items.iter().filter(|v| v.collected_at.is_none()).count() as i64,
     }
 }
 
-const PIPELINE_BIN: &str = "hhru-jobs";
+const PIPELINE_BIN: &str = "bin/hh-jobs";
 
 /// A GUI app launched from Finder inherits a bare PATH, so spawned processes
 /// would not find `claude`, `node` or `npx`. Rebuild the usual login PATH.
@@ -331,6 +305,8 @@ pub struct ConfigView {
     workers: i64,
     count: i64,
     letter_mode: String,
+    /// Window the dashboard counts over: run | today | 3d | 7d | 30d | all.
+    dashboard_period: String,
 }
 
 fn yaml_get<'a>(v: &'a serde_yaml::Value, path: &[&str]) -> Option<&'a serde_yaml::Value> {
@@ -369,6 +345,11 @@ fn read_config_view() -> Result<ConfigView, String> {
         letter_mode: f(&["letter", "mode"])
             .and_then(|v| v.as_str().map(String::from))
             .unwrap_or_else(|| "ai".into()),
+        // The section is absent from configs written before this panel existed;
+        // the first save adds it.
+        dashboard_period: f(&["dashboard", "period"])
+            .and_then(|v| v.as_str().map(String::from))
+            .unwrap_or_else(|| "run".into()),
     })
 }
 
@@ -401,26 +382,32 @@ fn is_top_level_key(line: &str) -> Option<&str> {
     line.split_once(':').map(|(k, _)| k.trim())
 }
 
-/// Replace the value of `key:` inside top-level `section`, preserving indent,
-/// trailing comment and its column.
-fn update_scalar(lines: &mut Vec<String>, section: &str, key: &str, new_value: &str) -> Result<(), String> {
+/// Line holding `key:` inside top-level `section`. `None` means it is absent;
+/// more than one match is an error, because guessing which to edit would
+/// silently corrupt the file.
+fn find_key(lines: &[String], section: &str, key: &str) -> Result<Option<usize>, String> {
     let mut current_section = String::new();
     let mut hits = Vec::new();
     for (i, line) in lines.iter().enumerate() {
         if let Some(sec) = is_top_level_key(line) {
             current_section = sec.to_string();
         }
-        if current_section == section {
-            let trimmed = line.trim_start();
-            if trimmed.starts_with(&format!("{key}:")) {
-                hits.push(i);
-            }
+        if current_section == section && line.trim_start().starts_with(&format!("{key}:")) {
+            hits.push(i);
         }
     }
-    if hits.len() != 1 {
-        return Err(format!("key `{section}.{key}`: found {} matches, expected 1", hits.len()));
+    match hits.len() {
+        0 => Ok(None),
+        1 => Ok(Some(hits[0])),
+        n => Err(format!("key `{section}.{key}`: found {n} matches, expected 1")),
     }
-    let i = hits[0];
+}
+
+/// Replace the value of `key:` inside top-level `section`, preserving indent,
+/// trailing comment and its column.
+fn update_scalar(lines: &mut Vec<String>, section: &str, key: &str, new_value: &str) -> Result<(), String> {
+    let i = find_key(lines, section, key)?
+        .ok_or_else(|| format!("key `{section}.{key}`: found 0 matches, expected 1"))?;
     let old = &lines[i];
     let indent: String = old.chars().take_while(|c| c.is_whitespace()).collect();
     let (content, comment) = split_comment(old);
@@ -435,6 +422,36 @@ fn update_scalar(lines: &mut Vec<String>, section: &str, key: &str, new_value: &
         rebuilt.push_str(comment.trim_start());
     }
     lines[i] = rebuilt;
+    Ok(())
+}
+
+/// Like `update_scalar`, but writes the key when it is not there yet: into an
+/// existing section, or as a fresh section at the end of the file. Needed for
+/// settings added after a user's config.yaml was written — refusing to save
+/// because a section is missing would be a dead end for them.
+fn upsert_scalar(
+    lines: &mut Vec<String>,
+    section: &str,
+    key: &str,
+    value: &str,
+    heading: &str,
+) -> Result<(), String> {
+    if find_key(lines, section, key)?.is_some() {
+        return update_scalar(lines, section, key, value);
+    }
+    if let Some(i) = lines.iter().position(|l| is_top_level_key(l) == Some(section)) {
+        lines.insert(i + 1, format!("  {key}: {value}"));
+        return Ok(());
+    }
+    while lines.last().is_some_and(|l| l.trim().is_empty()) {
+        lines.pop();
+    }
+    lines.push(String::new());
+    if !heading.is_empty() {
+        lines.push(heading.to_string());
+    }
+    lines.push(format!("{section}:"));
+    lines.push(format!("  {key}: {value}"));
     Ok(())
 }
 
@@ -515,6 +532,21 @@ fn render_config(original: &str, view: &ConfigView) -> Result<String, String> {
         return Err(format!("letter.mode: ожидается ai|template, получено {}", view.letter_mode));
     }
     update_scalar(&mut lines, "letter", "mode", &view.letter_mode)?;
+
+    if !Period::ALLOWED.contains(&view.dashboard_period.as_str()) {
+        return Err(format!(
+            "dashboard.period: ожидается {}, получено {}",
+            Period::ALLOWED.join("|"),
+            view.dashboard_period
+        ));
+    }
+    upsert_scalar(
+        &mut lines,
+        "dashboard",
+        "period",
+        &view.dashboard_period,
+        "# --- Дашборд приложения ---",
+    )?;
 
     let mut out = lines.join("\n");
     if original.ends_with('\n') {
@@ -605,7 +637,7 @@ fn write_schedule(times: &[TimeEntry]) -> Result<String, String> {
 
     // reload the launchd agent
     let out = Command::new("bash")
-        .arg(repo_root().join("scheduler/install.sh"))
+        .arg(repo_root().join("bin/install-schedule.sh"))
         .current_dir(repo_root())
         .output()
         .map_err(|e| e.to_string())?;
@@ -615,7 +647,7 @@ fn write_schedule(times: &[TimeEntry]) -> Result<String, String> {
         String::from_utf8_lossy(&out.stderr)
     );
     if !out.status.success() {
-        return Err(format!("install.sh failed: {combined}"));
+        return Err(format!("install-schedule.sh failed: {combined}"));
     }
     Ok(combined)
 }
@@ -646,7 +678,9 @@ pub struct RunState {
     auth_result: Mutex<Option<AuthResult>>,
     /// Registry snapshot taken when a run starts, so progress can be shown as
     /// "this run" rather than lifetime totals.
-    baseline: Mutex<Option<RegistryCounts>>,
+    baseline: Mutex<Option<registry::Baseline>>,
+    /// Parsed registry, re-read only when the file actually changes.
+    registry: registry::Cache,
     /// The `/hh:init` onboarding run started from "Set resume".
     init_child: Mutex<Option<Child>>,
     init_result: Mutex<Option<String>>,
@@ -669,7 +703,7 @@ pub struct FinishEvent {
 fn track_run_edges(state: &RunState, pipe: &PipelineStatus) {
     let mut prev_external = state.prev_external.lock().unwrap();
     if pipe.external && !*prev_external {
-        *state.baseline.lock().unwrap() = Some(registry_counts());
+        *state.baseline.lock().unwrap() = Some(registry::baseline(&state.registry.load(&registry_path())));
     } else if !pipe.external && *prev_external {
         // Never overwrite a manual finish queued in the same poll: the tail of
         // a manual run can register as "external" for a single tick and would
@@ -901,6 +935,9 @@ pub struct AppState {
     auth: AuthStatus,
     progress: Progress,
     setup: SetupStatus,
+    /// Lets the front end re-request the vacancy list only when the registry
+    /// actually changed, instead of shipping it on every two-second poll.
+    registry_mtime: u64,
 }
 
 #[tauri::command]
@@ -921,7 +958,11 @@ fn get_state(app: tauri::AppHandle, state: State<RunState>) -> AppState {
         .unwrap_or(0);
     let pipeline = pipeline_status(&state);
     track_run_edges(&state, &pipeline);
-    let progress = progress(&state, &pipeline);
+    let period = config
+        .as_ref()
+        .map(|c| Period::parse(&c.dashboard_period))
+        .unwrap_or(Period::Run);
+    let progress = progress(&state, &pipeline, period);
     if let Some(event) = state.finish_pending.lock().unwrap().take() {
         announce_finish(&app, event, &progress);
     }
@@ -936,7 +977,58 @@ fn get_state(app: tauri::AppHandle, state: State<RunState>) -> AppState {
         auth: auth_status(&state),
         progress,
         setup: setup_status(&state),
+        registry_mtime: registry::mtime_secs(&registry_path()),
     }
+}
+
+/// Vacancies of the selected window, newest first.
+///
+/// Kept out of `get_state` on purpose: the whole list is tens of kilobytes of
+/// JSON and the panel polls twice a second-ish. The front end calls this when
+/// the filter changes or `registry_mtime` moves.
+#[tauri::command]
+fn get_vacancies(period: String, status: String, state: State<RunState>) -> Vec<Vacancy> {
+    const MAX_ROWS: usize = 300;
+
+    let items = state.registry.load(&registry_path());
+    let baseline = state.baseline.lock().unwrap().clone();
+
+    let mut out: Vec<Vacancy> = select(&items, Period::parse(&period), &baseline)
+        .into_iter()
+        .filter(|v| match status.as_str() {
+            "applied" => v.status == "applied",
+            // "отсеяно" — всё, что до отклика не дошло, включая сорвавшиеся
+            "skipped" => matches!(v.status.as_str(), "skipped" | "failed"),
+            _ => true,
+        })
+        .cloned()
+        .collect();
+
+    out.reverse(); // реестр дописывается в конец — новые наверх
+    out.truncate(MAX_ROWS);
+    out
+}
+
+/// Is this a hh.ru vacancy address and nothing else?
+///
+/// The registry is written by an agent, so a URL from it is not trusted input,
+/// and handing an arbitrary string to the system `open` would run whatever it
+/// names. Only the one shape the list can legitimately link to gets through.
+fn is_vacancy_url(url: &str) -> bool {
+    let Some(id) = url.strip_prefix("https://hh.ru/vacancy/") else { return false };
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_digit())
+}
+
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    if !is_vacancy_url(&url) {
+        return Err(format!("недопустимый адрес: {url}"));
+    }
+    Command::new("open")
+        .arg(&url)
+        .status()
+        .map_err(|e| e.to_string())
+        .and_then(|s| if s.success() { Ok(()) } else { Err("open failed".into()) })
 }
 
 /// "Set resume": pick a CV, then let `/hh:init` write config.yaml + resume.md.
@@ -985,7 +1077,7 @@ fn check_auth(state: State<RunState>) -> Result<(), String> {
     let log_err = log.try_clone().map_err(|e| e.to_string())?;
 
     let child = Command::new("bash")
-        .arg(repo_root().join("scripts/check-auth.sh"))
+        .arg(repo_root().join("bin/check-auth.sh"))
         .current_dir(repo_root())
         .env("PATH", path_env())
         .stdout(Stdio::from(log))
@@ -1041,7 +1133,7 @@ fn run_now(dry: bool, state: State<RunState>) -> Result<(), String> {
     *state.child.lock().unwrap() = Some(child);
     *state.last_exit.lock().unwrap() = None;
     // Snapshot the registry so progress reads as "this run", not lifetime.
-    *state.baseline.lock().unwrap() = Some(registry_counts());
+    *state.baseline.lock().unwrap() = Some(registry::baseline(&state.registry.load(&registry_path())));
     Ok(())
 }
 
@@ -1194,25 +1286,6 @@ defaults:
     }
 
     #[test]
-    fn registry_counts_by_status() {
-        let reg = r#"# Реестр
-- id: "1"
-  title: A
-  status: applied
-- id: "2"
-  description: "мы пишем status: applied в тексте вакансии"
-  status: skipped
-- id: "3"
-  status: pending
-"#;
-        let c = count_registry(reg);
-        assert_eq!(c.total, 3);
-        assert_eq!(c.applied, 1);
-        assert_eq!(c.skipped, 1);
-        assert_eq!(c.pending, 1);
-    }
-
-    #[test]
     fn stage_comes_from_the_last_marker() {
         let log = "[init] headless-сессия запущена\n  → Task [subagent_type: hh-collector]\n  → Task [subagent_type: hh-analyzer]\n";
         assert_eq!(stage_from_log(log), "Analyzing vacancies");
@@ -1289,15 +1362,121 @@ defaults:
         assert_eq!(feed.last().unwrap(), "строка 30");
     }
 
+    /// A run covers everything it touched: freshly collected vacancies *and*
+    /// the `pending` backlog it inherited. Counting only new entries would drop
+    /// the backlog from both the numbers and the list.
     #[test]
-    fn real_registry_parses() {
-        let c = registry_counts();
-        assert!(c.total > 0, "registry should have entries");
-        assert_eq!(
-            c.total,
-            c.pending + c.matched + c.skipped + c.applied + c.failed,
-            "every entry must carry exactly one known status"
+    fn run_window_covers_new_entries_and_backlog() {
+        let before = registry::parse("- id: \"1\"\n  status: applied\n- id: \"2\"\n  status: pending\n");
+        let base = Some(registry::baseline(&before));
+
+        // the run finished the backlog entry (2) and collected a new one (3)
+        let after = registry::parse(
+            "- id: \"1\"\n  status: applied\n- id: \"2\"\n  status: skipped\n- id: \"3\"\n  status: applied\n",
         );
+        let ids: Vec<&str> = select(&after, Period::Run, &base)
+            .iter()
+            .map(|v| v.id.as_str())
+            .collect();
+        assert_eq!(ids, ["2", "3"]);
+
+        // no snapshot — the window reads as the whole registry, as it did before
+        assert_eq!(select(&after, Period::Run, &None).len(), 3);
+    }
+
+    /// On the real registry: "всё время" holds everything, and a dated window
+    /// holds only entries that carry a date. Undated entries must not silently
+    /// leak into "today".
+    #[test]
+    fn real_registry_windows_agree_with_the_dates_present() {
+        let items = registry::parse(&std::fs::read_to_string(registry_path()).unwrap());
+        assert_eq!(select(&items, Period::All, &None).len(), items.len());
+
+        let dated = items.iter().filter(|v| v.collected_at.is_some()).count();
+        for window in ["today", "3d", "7d", "30d"] {
+            let shown = select(&items, Period::parse(window), &None).len();
+            assert!(
+                shown <= dated,
+                "окно {window} показало {shown} записей, а датированных всего {dated}"
+            );
+        }
+    }
+
+    #[test]
+    fn upsert_writes_a_missing_section() {
+        let mut l = lines(SAMPLE);
+        upsert_scalar(&mut l, "dashboard", "period", "today", "# --- Дашборд ---").unwrap();
+        let out = l.join("\n");
+        assert!(out.contains("# --- Дашборд ---\ndashboard:\n  period: today"));
+        // existing content untouched, and the result is still YAML
+        assert!(out.contains("  workers: 1"));
+        serde_yaml::from_str::<serde_yaml::Value>(&out).unwrap();
+    }
+
+    #[test]
+    fn upsert_writes_a_missing_key_into_an_existing_section() {
+        let mut l = lines(SAMPLE);
+        upsert_scalar(&mut l, "defaults", "period", "3d", "").unwrap();
+        let out = l.join("\n");
+        assert!(out.contains("defaults:\n  period: 3d\n  workers: 1"));
+        serde_yaml::from_str::<serde_yaml::Value>(&out).unwrap();
+    }
+
+    /// Once the key is there, upsert must behave exactly like update — comment
+    /// and column intact, no second copy appended.
+    #[test]
+    fn upsert_updates_in_place_when_the_key_exists() {
+        let mut l = lines(SAMPLE);
+        upsert_scalar(&mut l, "search", "salary", "3000", "").unwrap();
+        assert_eq!(
+            l.iter().find(|x| x.contains("salary:")).unwrap(),
+            "    salary: 3000                 # минимальная зарплата"
+        );
+        assert_eq!(l.iter().filter(|x| x.contains("salary:")).count(), 1);
+    }
+
+    /// Switching the window rewrites one value in config.yaml and nothing else:
+    /// the trailing comment stays, the file stays valid, no duplicate key.
+    #[test]
+    fn switching_the_period_only_touches_its_own_line() {
+        let original = std::fs::read_to_string(config_path()).unwrap();
+        let view = ConfigView {
+            dashboard_period: "7d".into(),
+            ..read_config_view().unwrap()
+        };
+        let out = render_config(&original, &view).unwrap();
+
+        assert_eq!(out.matches("  period:").count(), 1);
+        assert!(out.contains("  period: 7d"));
+        assert!(out.contains("# run | today"), "комментарий к ключу пропал");
+        assert_eq!(
+            out.lines().count(),
+            original.lines().count(),
+            "правка значения не должна менять число строк"
+        );
+        serde_yaml::from_str::<serde_yaml::Value>(&out).unwrap();
+    }
+
+    #[test]
+    fn dashboard_period_is_validated() {
+        let view = read_config_view().unwrap();
+        let bad = ConfigView { dashboard_period: "вчера".into(), ..view };
+        let original = std::fs::read_to_string(config_path()).unwrap();
+        assert!(render_config(&original, &bad).is_err());
+    }
+
+    /// The list links straight into the system `open`, and the registry it
+    /// reads is written by an agent — anything but a vacancy address must die
+    /// at the door.
+    #[test]
+    fn only_hh_vacancy_urls_open() {
+        assert!(is_vacancy_url("https://hh.ru/vacancy/134213825"));
+        assert!(!is_vacancy_url("https://hh.ru/vacancy/"));
+        assert!(!is_vacancy_url("https://hh.ru/vacancy/12?x=1"));
+        assert!(!is_vacancy_url("https://evil.example/vacancy/1"));
+        assert!(!is_vacancy_url("http://hh.ru/vacancy/1"));
+        assert!(!is_vacancy_url("file:///etc/passwd"));
+        assert!(!is_vacancy_url("-a/Calculator"));
     }
 
     #[test]
@@ -1406,8 +1585,10 @@ pub fn run() {
             run_now,
             stop_run,
             tail_log,
+            get_vacancies,
             open_config,
             open_log,
+            open_url,
             hide_window,
             quit_app
         ])
@@ -1428,3 +1609,4 @@ pub fn run() {
             }
         });
 }
+
