@@ -27,63 +27,87 @@ If `letter.mode` is missing or unreadable, assume `ai`.
 
 ## Goal
 
-Write an individual, concise reply to this vacancy, not a universal motivation letter. It should
-read as though the candidate chose one relevant experience and explains why it applies here.
-Natural does **not** mean deliberately adding typos, slang, broken grammar, or invented personal
-details.
+Write a short reply from one engineer to another: you saw the vacancy, one thing in it is
+exactly your profile, here is the closest piece of your experience. Not a mini-CV, not a
+report, not a sales pitch.
 
-Use X-Y-Z to choose the evidence:
+A recruiter sees the first two or three lines in the response list — the rest is read only if
+those lines earn it. So the whole letter is 3 short paragraphs, and the first one carries the
+point.
 
-- **X** — what the candidate personally built, fixed, or owned;
-- **Y** — a real outcome or metric, if one makes the point clearer;
-- **Z** — the concrete technical decision or method that produced it.
-
-Do not force X, Y, and Z into the wording `я сделал X, что подтверждается Y, благодаря Z`.
-Weave them into a normal sentence or two.
+Evidence selection: pick ONE achievement from `resume.md` closest to the vacancy's main task.
+One. Do not add a second one "for weight" — that is what turns a letter into a patch note.
 
 ## Letter shape
 
 ```
-Здравствуйте, [имя рекрутера, если известно, иначе «команда <Компания>»]!
+Добрый день!
 
-<Короткая человеческая фраза-вход (см. «Openers» ниже), затем в том же абзаце — релевантный опыт под конкретную задачу из вакансии.>
+<1–2 предложения: конкретная задача из вакансии, которая совпадает с профилем. Без мета-фраз
+о том, что ты прочитал вакансию.>
 
-<Один абзац с X-Y-Z: действие кандидата, важный контекст и, если уместно, метрика.>
+<2–3 предложения: один релевантный кусок опыта. Максимум одна цифра, технологии — как речь,
+а не список.>
 
-<Необязательная короткая связка с одной задачей вакансии. Не пересказывай вакансию.>
+<Одна короткая фраза-приглашение. Без продавливания созвона.>
 
-<Необязательное конкретное завершение: что кандидат сможет подробнее разобрать на встрече.>
-
-Портфолио: <contacts.portfolio>
-Telegram: <contacts.telegram>
-Тел.: <contacts.phone>
-
-С уважением,
-<signature>
+Тг: <contacts.telegram>
+Гитлаб: <contacts.portfolio>
 ```
 
-Substitute `<contacts.*>` and `<signature>` with the exact values from `config.yaml` —
-byte-for-byte, no reformatting. Never type placeholder text into a real letter.
+Substitute `<contacts.*>` from `config.yaml` byte-for-byte. Phone only when the vacancy
+explicitly asks for it — on hh the recruiter answers in the response chat.
 
-## Openers — как начинать письмо
+If the recruiter's name is in the vacancy, «Добрый день, <Имя>!» is better than «Добрый день!».
+**Never «Здравствуйте, команда <Компания>»** — no living person writes that.
 
-The opener is ONE short, human sentence before the substance. **Never open with the form
-formula «Откликаюсь на вакансию/позицию …»** — past runs converged on it in nearly every
-letter, and a recruiter seeing the same first words across candidates reads it as a template.
+## Density — the rule that keeps letters human
 
-Rotate between patterns like these (and their natural variations):
+| | Limit |
+|---|---|
+| Length of the body (without contacts) | 220–550 characters |
+| Metrics (numbers: users, RPS, years, orders) | at most 2, ideally 1 |
+| Technologies named in the whole letter | at most 5 |
+| Technologies in a single sentence | at most 3 |
 
-- «Прочитал вакансию целиком — судя по описанию, основная работа у вас <конкретная задача
-  или деталь из вакансии>. Последние годы занимаюсь именно этим.» The claim of having read
-  the vacancy MUST be backed by naming a specific detail from it in the same or next
-  sentence — without that detail the phrase is empty filler and fails Gate 3.
-- Straight into the overlap, no meta-sentence at all: «<Задача из вакансии> — то, с чем
-  работаю последние годы на …»
-- A reaction to one concrete requirement: «У вас упор на <X> — как раз это я делал на <проект>.»
+Fifteen technical terms across four sentences is a patch note, not a message. Name the stack
+the way you would say it out loud: «Laravel, Postgres, очереди» — not
+«PHP, Laravel, PostgreSQL, Redis, RabbitMQ, Docker».
 
-Do not reuse one opener pattern for every letter in a run — vary them across vacancies. The
-filler rule applies to the first sentence hardest of all: an opener that would fit an
-unrelated vacancy unchanged is filler.
+`scripts/lint-letter.sh` enforces these limits mechanically — see Gate 1 below.
+
+## Openers
+
+The first sentence is the whole letter's fate, and it is also where the model reverts to
+formulas fastest. Every one of these is banned outright:
+
+- «Откликаюсь на вакансию/позицию …»
+- «Судя по описанию …», «Прочитал вакансию целиком …» — a claim instead of substance
+- «Здравствуйте, команда X!»
+- «Меня заинтересовала вакансия …», «У меня есть релевантный опыт …»
+
+Start with the thing itself. Working patterns, to be varied between letters:
+
+- Reaction to a specific requirement: «Увидел упор на оптимизацию SQL — это мой основной профиль.»
+- Straight into the overlap: «Сложная логика поверх большого объёма связанных данных — то, чем
+  занимаюсь последние годы.»
+- A pointed question about the task, when the vacancy leaves a real ambiguity.
+
+An opener that would fit an unrelated vacancy unchanged is filler. Two letters in the same run
+must not start with the same construction.
+
+## Voice
+
+- **Spoken professional Russian.** «Таски», «выкатили», «фикс», «под нагрузкой» are normal.
+  Канцелярит and marketing adjectives are not.
+- **Vary sentence length.** A short sentence after a long one is what makes text sound alive;
+  four sentences of equal length read as generated even when every word is right.
+- **No book typography required.** Plain `-` instead of `—`, plain quotes instead of «» are
+  fine here. Perfect typography on top of a template structure is exactly what reads as
+  ChatGPT. Spelling and grammar still have to be correct.
+- **No forced casualness either**: no planted typos, no slang for slang's sake, no emoji.
+- **Never pitch a call.** «На встрече могу разобрать …», «готов подробно рассказать» — out.
+  «Если интересно, расскажу подробнее» is enough.
 
 ## Drafting rules
 - Read the vacancy, `resume.md`, and `config.yaml` before drafting. Pick one main overlap:
@@ -93,64 +117,64 @@ unrelated vacancy unchanged is filler.
   Never invent metrics or responsibilities absent from `resume.md`.
 - Open per the «Openers» section above: a short human entry sentence tied to a role
   requirement or task, never the «Откликаюсь…» formula and never generic interest in the vacancy.
-- Ground the body in at least two concrete anchors from the source materials: a project, a task,
-  a technology, a metric, or a product constraint. Mention overlapping technologies in prose,
-  not as a stack dump.
+- Ground the letter in ONE concrete anchor: a project, a task or a constraint from the vacancy.
+  Mention overlapping technologies in prose, within the density limits above — never as a list.
 - Add a connection to one specific vacancy requirement only when it is real. Do not praise the
   company or claim to understand its projects unless that follows from the vacancy text.
 - Use first person and direct verbs: `собрал`, `настроил`, `вынес`, `подключал`. Prefer one
   precise term over synonym cycling.
-- Let paragraph length and sentence rhythm follow the thought. Two substantive paragraphs are
-  usually enough; use a third only when it contributes a distinct, relevant fact. Do not make
-  every paragraph perform an identical "claim → proof → conclusion" arc.
-- Keep the tone polite, businesslike, and conversational. Use normal Russian grammar and
-  punctuation; no emoji, no artificial informality, and no deliberately planted mistakes.
+- Three short paragraphs, uneven by design. Do not make every paragraph perform an identical
+  "claim → proof → conclusion" arc.
 - Never use these empty formulas or close variants: `Меня заинтересовала вакансия`, `у меня
   есть релевантный опыт`, `готов сразу включиться`, `меня привлекают ваши проекты`, `буду рад
-  обсудить детали на собеседовании`, `legacy-код меня не пугает`.
+  обсудить детали на собеседовании`, `legacy-код меня не пугает`, `С уважением`.
 - Avoid канцелярит and AI-speak: `в динамично развивающуюся компанию`, `обладаю широким
   спектром`, `данная вакансия`, `в рамках`, `осуществлял`, `ключевой`, `уникальная возможность`.
 - A sentence that would fit unchanged in an application to an unrelated employer is filler.
   Delete it or replace it with a sourced fact.
-- Length: `letter_validation.length_range` characters, excluding the contacts block and signature.
-- Name `letter_validation.required_tech_mentions` vacancy technologies that overlap with the
-  resume explicitly (not as a list).
+- Length and density: enforced by Gate 1 (`letter_validation.length_range`, `max_metrics`,
+  `max_technologies`, `max_technologies_per_sentence`). Name 1–2 overlapping technologies
+  explicitly — that is enough to show you read the vacancy.
 - Job title and company name must match the vacancy exactly.
 
 ## Validation pipeline
 
-Every drafted letter must pass three gates, in order, before it can appear in the output.
-**Any gate fails → rewrite the letter → restart from Gate 1.** Repeat until all three gates
-pass within the same iteration. **Maximum `letter_validation.max_iterations` iterations.** If
-the letter still hasn't converged after that many iterations, output the best draft with
-`validation_warning: <what failed>` in the YAML (see Output format below) instead of looping
-further.
+Every drafted letter passes the gates below in order. **Any gate fails → rewrite → restart from
+Gate 1.** Maximum `letter_validation.max_iterations` iterations; if it still has not converged,
+output the best draft with `validation_warning: <what failed>` in the YAML.
 
-### Gate 1 — Text quality and AI-pattern check (ru-ai-check)
-The letter is a concise professional Russian letter. Invoke the `ru-ai-check` skill and score the
-letter body only (without the contacts block and signature) by its scoring rubric
-(`.claude/skills/ru-ai-check/references/scoring.md`, bundled with this repository — composite 0–10
-across typography, clarity, grammar, structure, reader precision). The gate passes when the
-composite score is at least
-`letter_validation.ru_ai_check_min_score` («Хороший» and above) and no High-severity addendum
-(AD-14/AD-15) fired.
+### Gate 1 — Stop-list and density (deterministic, no LLM)
 
-If it fails, inspect the per-dimension issues and rewrite the exact fragments they quote. Start by
-removing generic openers, formulaic transitions, over-smooth paragraph structure, канцелярит, and
-templated closers; replace them with a concrete fact already present in the source material. Do not
-try to game the score with planted errors or forced colloquialisms — faked sloppiness lowers the
-grammar dimension just as over-polish lowers clarity.
+```bash
+printf '%s' "<letter>" | ./scripts/lint-letter.sh -
+```
 
-Apply ru-ai-check's cited fixes rather than freestyle rewriting when a targeted fix still leaves
-several issues. Preserve every fact, number, URL, name, job title, company name, contact, and
-signature byte-for-byte, then verify the resulting text against the vacancy yourself. Restart at
-Gate 1.
+Exit code 0 — clean. Non-zero — the script prints every violation with the offending quote:
+banned formulas, too many technologies or metrics, wrong length, monotone rhythm. Fix exactly
+what it names, then run it again. It is regex-based and identical every time, so there is
+nothing to argue with — and it costs no tokens.
 
-### Gate 2 — Length
-`letter_validation.length_range` characters, excluding the contacts block and signature.
-- Too long → cut filler, never cut facts.
-- Too short → add one concrete detail from the vacancy description (never invented).
-Either case → restart at Gate 1.
+This gate exists because the same phrases came back in run after run: 31 of 31 letters in the
+registry opened with «Здравствуйте, команда X» and closed with «С уважением».
+
+### Gate 1.5 — Naturalness (ru-ai-check), letters register
+
+Score the letter body with the `ru-ai-check` skill
+(`.claude/skills/ru-ai-check/references/scoring.md`), with two adjustments **specific to cover
+letters** — the skill is a general Russian-prose rubric and its defaults pull the text toward
+polished publishing style, which is the opposite of what a letter needs:
+
+1. **Ignore the Типографика dimension.** Book typography (`—`, «ёлочки», non-breaking spaces)
+   on top of a letter structure is itself an AI tell. Plain hyphens and plain quotes are fine.
+   Score the remaining four dimensions and take their weighted average.
+2. **Do not demand a Claim → Proof → Conclusion arc** in Структура. A letter is allowed to be
+   three uneven paragraphs; forced symmetry is what makes it read as generated.
+
+The gate passes at `letter_validation.ru_ai_check_min_score` on those four dimensions, with no
+High-severity addendum (AD-14/AD-15).
+
+Apply the cited fixes rather than rewriting freestyle. Never plant typos or forced slang to
+game the score: faked sloppiness reads as machine-made just as loudly as over-polish.
 
 ### Gate 3 — Context checklist
 Every item below must hold:

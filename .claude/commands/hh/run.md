@@ -48,6 +48,11 @@ Collect the verdicts, update the registry: status matched/skipped + verdict_reas
 ## Stage 3: letters (parallel, workers-many)
 `config.yaml` → `letter.mode` decides HOW letters are written (`ai` — the full skill pipeline; `template` — filling `letter.template` with no AI writing and no validation gates). The hh-letter skill reads the mode itself; pass it in the agent prompt so the agent never has to guess.
 
+Every letter must clear Gate 1 — the deterministic stop-list and density check
+(`./scripts/lint-letter.sh -`, stdin). The hh-letter skill runs it itself; if an agent returns a
+letter that still fails it, send the letter back to that agent with the script's output instead of
+writing it into the registry.
+
 Same thing for matched vacancies with an EMPTY letter field (don't regenerate existing letters) via hh-letter agents — this includes matched backlog from earlier runs, not just this run's newly-matched ones. Write the letters into the registry (letter field). If an hh-letter response includes `validation_warning` alongside `letter`, save it in the registry next to the letter (field validation_warning) — it means the letter never converged in the skill's validation pipeline.
 
 ## Stage 4: responses (browser, strictly one at a time)
