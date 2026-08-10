@@ -157,21 +157,16 @@ nothing to argue with — and it costs no tokens.
 This gate exists because the same phrases came back in run after run: 31 of 31 letters in the
 registry opened with «Здравствуйте, команда X» and closed with «С уважением».
 
-### Gate 1.5 — Naturalness (ru-ai-check), letters register
+### Gate 1.5 — Naturalness (ru-ai-check)
 
-Score the letter body with the `ru-ai-check` skill
-(`.claude/skills/ru-ai-check/references/scoring.md`), with two adjustments **specific to cover
-letters** — the skill is a general Russian-prose rubric and its defaults pull the text toward
-polished publishing style, which is the opposite of what a letter needs:
+Score the letter with the `ru-ai-check` skill. It carries the cover-letter register itself —
+`references/cover-letter.md` plus the «Профиль сопроводительное письмо» section in
+`references/scoring.md`: typography is not scored (book typography on top of a letter is an AI
+tell of its own), structure is not required to be symmetric, and the banned formulas count as
+strong signals. Nothing to configure here, just say the text is an отклик на вакансию.
 
-1. **Ignore the Типографика dimension.** Book typography (`—`, «ёлочки», non-breaking spaces)
-   on top of a letter structure is itself an AI tell. Plain hyphens and plain quotes are fine.
-   Score the remaining four dimensions and take their weighted average.
-2. **Do not demand a Claim → Proof → Conclusion arc** in Структура. A letter is allowed to be
-   three uneven paragraphs; forced symmetry is what makes it read as generated.
-
-The gate passes at `letter_validation.ru_ai_check_min_score` on those four dimensions, with no
-High-severity addendum (AD-14/AD-15).
+The gate passes at `letter_validation.ru_ai_check_min_score` with no High-severity addendum
+(AD-14/AD-15).
 
 Apply the cited fixes rather than rewriting freestyle. Never plant typos or forced slang to
 game the score: faked sloppiness reads as machine-made just as loudly as over-polish.

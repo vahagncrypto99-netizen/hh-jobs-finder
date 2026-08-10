@@ -25,7 +25,10 @@ Credits and recommended reading: `references/sources.md`
 
 ## Always-On: Typography
 
-Apply these rules to ALL Russian text output without exception.
+Apply these rules to ALL Russian text output — with one exception, added in this fork:
+**сопроводительные письма на hh.ru** (`references/cover-letter.md`). Там книжная типографика
+сама по себе выдаёт генерацию, поэтому не требуется и не штрафуется. Орфография и пунктуация
+остаются строгими.
 
 | Rule | Wrong | Correct |
 |---|---|---|
@@ -73,6 +76,7 @@ If the path is not resolved, search: `Glob("**/ru-text/references/scoring.md")` 
 | Writing/editing articles, blog posts, SEO, content | info-style.md |
 | Interface text, buttons, errors, hints, microcopy | ux-writing.md |
 | Emails, messenger, business correspondence | business-writing.md |
+| Cover letters / отклики на вакансии | cover-letter.md |
 | Punctuation review, comma placement | editorial-punctuation.md |
 | Grammar, capitalization, agreement, pleonasms | editorial-grammar.md |
 | Finding and fixing text problems, diagnostics | anti-patterns.md |
@@ -83,6 +87,8 @@ If the path is not resolved, search: `Glob("**/ru-text/references/scoring.md")` 
 ## Quality Checklist
 
 Before delivering Russian text:
+
+Не применяется к сопроводительным письмам — см. `references/cover-letter.md`.
 
 - [ ] Quotes: «» primary, „“ nested
 - [ ] Dashes: — in text, – in ranges, - only in compounds; max 1–2 per paragraph (a parallel row counts as one, dialogue dashes as none); trim to the limit, not to zero; edit a row whole or not at all
