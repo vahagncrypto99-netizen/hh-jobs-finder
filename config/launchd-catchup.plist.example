@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Догоняющий агент: выполняет прогон, который не состоялся из-за отсутствия сети.
+  Реальный com.hh-snipe-work.catchup.plist генерируется скриптом
+  bin/install-schedule.sh вместе с основным агентом и в git не попадает.
+
+  Зачем он нужен. launchd запускает задачу по расписанию даже тогда, когда
+  машина спит и просыпается лишь для обслуживания — в «тёмном пробуждении»,
+  где сеть пользовательским процессам почти не даётся. Замер 14.09: два слота
+  подряд упёрлись в отсутствие сети и были выброшены, прогонов в тот день не
+  было вовсе. Теперь такой слот оставляет отметку, а этот агент подхватывает
+  её, когда сеть появилась.
+
+  Почему интервал, а не часы: ждём не времени суток, а момента, когда человек
+  откроет ноутбук. StartInterval срабатывает и при пробуждении, поэтому
+  проверка случается вскоре после того, как машина действительно ожила.
+
+  В обычные дни агент ничего не делает: без отметки скрипт выходит сразу.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.hh-snipe-work.catchup</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>__REPO_ROOT__/bin/hh-snipe-work</string>
+        <string>--catch-up</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>__REPO_ROOT__</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>__HOME__/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    </dict>
+
+    <!-- Каждые полчаса -->
+    <key>StartInterval</key>
+    <integer>1800</integer>
+
+    <key>StandardOutPath</key>
+    <string>__REPO_ROOT__/data/run-reports/launchd.log</string>
+    <key>StandardErrorPath</key>
+    <string>__REPO_ROOT__/data/run-reports/launchd.err.log</string>
+</dict>
+</plist>

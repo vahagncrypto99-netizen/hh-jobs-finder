@@ -91,4 +91,4 @@ Re-read both files, then report in Russian:
 1. What was filled in, in one line each (`signature`, `resume_title`, contacts, stack).
 2. What you could NOT find and left as is — explicitly, as a list of what to fill by hand.
 3. The next step: `/hh:login` if the browser session was never set up, otherwise
-   `./bin/hh-jobs --dry-run --verbose` for a trial run without real applications.
+   `./bin/hh-snipe-work --dry-run --verbose` for a trial run without real applications.

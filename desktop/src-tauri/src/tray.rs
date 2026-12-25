@@ -108,7 +108,7 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
     use tauri::menu::{MenuBuilder, MenuItemBuilder};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
-    let show = MenuItemBuilder::with_id("show", "Открыть hh-jobs").build(app)?;
+    let show = MenuItemBuilder::with_id("show", "Открыть hh-snipe-work").build(app)?;
     let quit = MenuItemBuilder::with_id("quit", "Выйти").build(app)?;
     let menu = MenuBuilder::new(app).items(&[&show, &quit]).build()?;
 
@@ -119,7 +119,7 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
     };
 
     tray_builder
-        .tooltip("hh-jobs — авто-отклики hh.ru")
+        .tooltip("hh-snipe-work — авто-отклики hh.ru")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {

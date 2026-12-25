@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Шаблон launchd-задачи. Реальный com.hh-jobs.plist генерируется из него
+  Шаблон launchd-задачи. Реальный com.hh-snipe-work.plist генерируется из него
   скриптом scheduler/install.sh: __REPO_ROOT__ заменяется на путь репозитория,
   __HOME__ — на домашний каталог. Сгенерированный файл в git не попадает.
 
@@ -10,11 +10,11 @@
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>com.hh-jobs</string>
+    <string>com.hh-snipe-work</string>
 
     <key>ProgramArguments</key>
     <array>
-        <string>__REPO_ROOT__/bin/hh-jobs</string>
+        <string>__REPO_ROOT__/bin/hh-snipe-work</string>
         <string>--verbose</string>
     </array>
 

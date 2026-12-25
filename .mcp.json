@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "playwright-hh": {
+      "type": "stdio",
+      "command": "bin/mcp-playwright.sh",
+      "args": [],
+      "env": {}
+    }
+  }
+}

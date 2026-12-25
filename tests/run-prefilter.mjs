@@ -43,6 +43,58 @@ for (const v of byLlm) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Профессии не нашего профиля.
+//
+// Реестр показал дыру: у QA-вакансии единственным «нашим маркером» оказался тег
+// Docker, и его хватило, чтобы гейт `!ourMarker` в `recordVerdict` закрыл разом
+// все правила про чужой профиль — вакансия ушла к модели. То же у чисто
+// фронтовой: «нашим» там оказался JavaScript из frontend_stack, который живёт в
+// списках ради fullstack-вакансий, а не ради фронта целиком.
+//
+// Ловится это заголовком: профессия названа в нём прямо, и card-ярус
+// срабатывает ещё до открытия страницы. Правило проверяется вместе с ИМЕНЕМ —
+// иначе тест зазеленел бы от срабатывания любого другого, то есть по неверной
+// причине.
+//
+// Обратную ошибку — перекрыть лишнего — ловит проверка ложных срабатываний
+// выше: она гоняет фильтр по всем записям, на которые уже ушёл отклик.
+// ---------------------------------------------------------------------------
+
+const FOREIGN_PROFESSIONS = [
+  {
+    title: "QA Engineer / Тестировщик (Web, API, Интеграции)",
+    skills: ["QA", "REST API", "Postman", "Playwright", "Cypress", "Docker", "CI/CD"],
+    description: "Ищем инженера по тестированию: 2+ года опыта в QA, Postman, Playwright.",
+  },
+  {
+    title: "Frontend-разработчик (React + TypeScript)",
+    skills: ["React", "TypeScript", "JavaScript", "Redux", "Docker", "CI/CD"],
+    description: "Разработка интерфейсов на React и TypeScript.",
+  },
+  {
+    title: "DevOps-инженер",
+    skills: ["Docker", "Kubernetes", "CI/CD", "PostgreSQL"],
+    description: "Поддержка инфраструктуры, Kubernetes, мониторинг.",
+  },
+  {
+    title: "Системный аналитик",
+    skills: ["SQL", "PostgreSQL", "REST API", "Docker"],
+    description: "Сбор требований, постановка задач разработчикам, интеграции.",
+  },
+];
+
+const professionMisses = [];
+for (const v of FOREIGN_PROFESSIONS) {
+  const verdict = recordVerdict(v, matching);
+  if (verdict?.rule !== "title_blacklist") {
+    professionMisses.push({
+      title: v.title,
+      got: verdict ? `${verdict.rule}: ${verdict.reason}` : "дошла бы до LLM",
+    });
+  }
+}
+
 const passed = byLlm.length - falsePositives.length;
 const coverage = skippedByLlm ? Math.round((filterSkips / skippedByLlm) * 100) : 0;
 
@@ -75,5 +127,11 @@ if (falsePositives.length) {
   console.log("\nЛОЖНЫЕ СРАБАТЫВАНИЯ:");
   for (const f of falsePositives) console.log(`  ${f.id} ${f.title} — ${f.rule}: ${f.reason}`);
 }
+if (professionMisses.length) {
+  console.log("\nЧУЖИЕ ПРОФЕССИИ ДОХОДЯТ ДО LLM:");
+  for (const p of professionMisses) console.log(`  ${p.title} — ${p.got}`);
+} else {
+  console.log(`чужие профессии: ${FOREIGN_PROFESSIONS.length} из ${FOREIGN_PROFESSIONS.length} отсеяны по заголовку`);
+}
 console.log(`отчёт: ${result.file.replace(REPO + "/", "")}`);
-process.exitCode = falsePositives.length || result.worse ? 1 : 0;
+process.exitCode = falsePositives.length || professionMisses.length || result.worse ? 1 : 0;

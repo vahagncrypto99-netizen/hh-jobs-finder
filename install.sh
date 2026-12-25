@@ -54,6 +54,12 @@ else
   warn "cargo не найден — приложение не соберётся (brew install rustup && rustup-init)"
 fi
 
+if command -v terminal-notifier >/dev/null 2>&1; then
+  ok "terminal-notifier (клик по уведомлению откроет вакансию)"
+else
+  warn "terminal-notifier не найден — уведомления придут, но клик по ним откроет «Редактор скриптов» вместо вакансии (brew install terminal-notifier)"
+fi
+
 if command -v python3 >/dev/null 2>&1; then
   ok "python3 (нужен для живого лога пайплайна)"
 else
@@ -63,19 +69,29 @@ fi
 [[ $FAILED -eq 1 && $CHECK_ONLY -eq 0 ]] && { echo; echo "Сначала поставь недостающее выше, потом запусти снова."; exit 1; }
 
 # ---------- 2. playwright MCP ----------
+#
+# Пайплайну нужен ровно один сервер — проектный `playwright-hh` (.mcp.json):
+# через него работает агент hh-applier на фоллбэке needs_llm, без окна и с
+# подменённым UA. Вход через MCP больше не идёт: bin/login.sh открывает окно
+# сам, и приложение зовёт тот же скрипт кнопкой «Авторизация».
+#
+# Общий `playwright` (scope user) остаётся как удобство для других проектов —
+# этому он не нужен.
 step "Playwright MCP"
 
-if claude mcp list 2>/dev/null | grep -q '^playwright:'; then
-  ok "сервер playwright зарегистрирован"
-elif [[ $CHECK_ONLY -eq 1 ]]; then
-  bad "сервер playwright не зарегистрирован"
+if [[ -x bin/mcp-playwright.sh && -f .mcp.json ]]; then
+  ok "playwright-hh на месте (без окна; при первом запуске claude подтверди сервер)"
 else
-  echo "  регистрирую playwright MCP (scope: user)…"
-  if claude mcp add playwright --scope user -- npx -y @playwright/mcp@latest; then
-    ok "playwright MCP добавлен"
-  else
-    bad "не удалось добавить playwright MCP"
-  fi
+  bad "нет .mcp.json или bin/mcp-playwright.sh — агент hh-applier откроет окно браузера"
+fi
+
+if claude mcp list 2>/dev/null | grep -q '^playwright:'; then
+  ok "общий сервер playwright тоже зарегистрирован"
+elif [[ $CHECK_ONLY -eq 0 ]]; then
+  echo "  регистрирую общий playwright MCP (scope: user, не обязателен)…"
+  claude mcp add playwright --scope user -- npx -y @playwright/mcp@latest >/dev/null 2>&1 \
+    && ok "playwright MCP добавлен" \
+    || warn "не удалось добавить общий playwright MCP — пайплайну он не нужен"
 fi
 
 # ---------- 2.5. комплектность пакета ----------
@@ -118,7 +134,7 @@ if [[ $CHECK_ONLY -eq 0 ]]; then
 fi
 
 # ---------- 4. приложение ----------
-step "Приложение hh-jobs"
+step "Приложение hh-snipe-work"
 
 # Зависимости разведены по владельцам: пайплайн (src/, tests/) держит свои в
 # корне, приложение — свой Tauri CLI у себя. Симлинк node_modules из корня в
@@ -144,12 +160,27 @@ fi
 # ---------- 5. расписание ----------
 step "Планировщик"
 
-if launchctl list 2>/dev/null | grep -q com.hh-jobs; then
+# Ярлык сверяется целиком, а не подстрокой: рядом живёт `com.hh-snipe-work.touch`,
+# и проверка по вхождению объявляла бы прогоны настроенными, когда загружен
+# только агент поднятия резюме.
+if launchctl list 2>/dev/null | grep -qE '[[:space:]]com\.hh-snipe-work$'; then
   ok "launchd-агент загружен"
 elif [[ $WITH_SCHEDULE -eq 1 ]]; then
   ./bin/install-schedule.sh && ok "launchd-агент установлен" || bad "не удалось установить агента"
 else
   warn "агент не загружен (поставить: ./install.sh --with-schedule или кнопкой в приложении)"
+fi
+
+# Поднятие резюме — свой агент со своей частотой: оно вчетверо чаще прогона и
+# не стоит ни одного запроса к модели.
+if launchctl list 2>/dev/null | grep -qE '[[:space:]]com\.hh-snipe-work\.touch$'; then
+  ok "агент поднятия резюме загружен"
+elif [[ $WITH_SCHEDULE -eq 1 ]]; then
+  ./bin/install-touch-schedule.sh >/dev/null \
+    && ok "агент поднятия резюме установлен (каждые 4,5 часа)" \
+    || warn "не удалось установить агента поднятия резюме"
+else
+  warn "агент поднятия резюме не загружен (поставить: ./bin/install-touch-schedule.sh)"
 fi
 
 # ---------- 6. авторизация hh.ru ----------
@@ -161,7 +192,7 @@ else
   AUTH_OUT=$(./bin/check-auth.sh 2>&1); AUTH_CODE=$?
   case $AUTH_CODE in
     0) ok "вход на hh.ru активен" ;;
-    2) warn "входа нет — выполни один раз: claude → /hh:login" ;;
+    2) warn "входа нет — нажми «Авторизация» в приложении или запусти ./bin/login.sh" ;;
     *) warn "${AUTH_OUT##*AUTH_FAIL }" ;;
   esac
 fi

@@ -1,48 +1,38 @@
 // Отправка откликов на hh.ru без ИИ — механические сценарии.
 //
 // Берёт из реестра вакансии со статусом `matched` и готовым письмом и
-// откликается: модалка с полем письма (A) или письмо в чат после мгновенного
-// отклика (B). Тест работодателя (C) обычно требует осмысленных ответов по
-// резюме и уходит агенту как `needs_llm` — кроме случая, когда КАЖДЫЙ вопрос
-// формы размечен правилом `custom_answers` в config.yaml (список ключевых
-// слов → готовый ответ). Совпало не всё — форма не трогается вообще: полумеры
-// тут хуже, чем передача вакансии агенту целиком. Любая неожиданная разметка —
-// туда же: лучше передать человеку/модели, чем кликать наугад.
+// откликается одним запросом. Тест работодателя требует осмысленных ответов по
+// резюме и уходит агенту как `needs_llm`. Вакансия в архиве или закрытая для
+// откликов получает `failed` сразу: разбирать там нечего, и звать на неё агента
+// значило бы тратить его ради заведомо пустого результата.
 //
-// В боевом режиме (`live: true`) письмо вводится посимвольно (`humanize` в
-// config.yaml) со сверкой с исходником, а перед кликом «Откликнуться» —
-// имитация чтения вакансии. Появление капчи или защитной страницы
-// останавливает весь прогон, а не только текущую вакансию — сценарий не
-// бросает исключение наружу, а возвращает это флагом `protectionDetected`,
-// решение о коде возврата — за точкой входа.
+// Браузера здесь больше нет. Вместе с ним ушли посимвольный ввод письма и
+// имитация чтения вакансии — они маскировали браузер, а HTTP-клиент печатать не
+// умеет вовсе. Паузы МЕЖДУ откликами остались: темп виден со стороны и в
+// запросах ровно так же, как в кликах.
 //
-// Без `live: true` ничего не отправляется: функция только проверяет, что
-// кнопка отклика на месте, — защита от случайной массовой рассылки.
+// Что изменилось в поведении, кроме транспорта: тест работодателя теперь
+// распознаётся ДО отправки, а не после клика посреди сценария. Обратная сторона
+// — форму теста мы больше не заполняем сами по `custom_answers`: ручки для её
+// отправки у API не нашлось, а писать её вслепую хуже, чем отдать агенту.
+// Правила `custom_answers` и `src/domain/answers.mjs` при этом сохранены — они
+// нужны агенту, который такую вакансию разбирает.
 //
-// Браузерная механика (клики, ввод, чтение разметки hh.ru) вынесена в
-// ../adapters/hh/apply-page.mjs — этот файл только решает, ЧТО делать
-// (очередь, выбор сценария, паузы, реестр), не КАК.
+// Без `live: true` ничего не отправляется: функция только проверяет, что отклик
+// возможен, — защита от случайной массовой рассылки.
 
-import { launch, ProtectionDetected, notifyProtection } from "../adapters/hh/browser.mjs";
 import {
-  openVacancy,
-  isLoginRequired,
-  verifyApplied,
-  assertNoProtection,
-  emulateReading,
-  hasRespondButton,
-  clickRespondButton,
-  dismissRelocationWarning,
-  hasLetterModal,
-  submitViaModal,
-  hasAttachLetterOption,
-  attachCoverLetter,
-  readTestQuestions,
-  fillTestForm,
-} from "../adapters/hh/apply-page.mjs";
-import { requireConfig, humanizeSettings, customAnswers } from "../adapters/config.mjs";
+  clientFromStored,
+  SessionExpired,
+  HhRequestError,
+  ProtectionDetected,
+  notifyProtection,
+  notifySessionDead,
+} from "../adapters/hh/api.mjs";
+import { readVacancyState, checkResponseType, submitResponse } from "../adapters/hh/apply-page.mjs";
+import { readResumes, pickResume } from "../adapters/hh/resume-page.mjs";
+import { requireConfig } from "../adapters/config.mjs";
 import { readAll, readRaw, rewriteStatus, writeRaw } from "../adapters/storage/registry.mjs";
-import { answerAll } from "../domain/answers.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -61,100 +51,71 @@ function setStatus(id, status, detail) {
   return true;
 }
 
-// ---------- типовые ответы на вопросы работодателя ----------
-// matchAnswer/answerAll — в src/domain/answers.mjs, импортированы выше.
+// ---------- один отклик ----------
 
 /**
- * Закрыть форму теста работодателя, если распознаны ВСЕ вопросы. Частично
- * закрытая форма хуже, чем форма, отданная агенту целиком (решено заранее) —
- * при первом же нераспознанном вопросе функция не трогает форму вообще и
- * возвращает `false`.
+ * Один отклик. Возвращает {status, detail}.
  *
- * @returns {Promise<boolean>} true — форма заполнена и отправлена
+ * Порядок проверок — от самых дешёвых и окончательных к дорогим: всё, что
+ * решается одним прочитанным состоянием вакансии, решается до единого
+ * изменяющего запроса.
  */
-async function tryCloseTestForm(page, rules, humanize) {
-  if (!rules?.length) return false; // секции нет — ни одной попытки
+async function applyToVacancy(client, vacancy, resumeHash, live) {
+  const state = await readVacancyState(client, vacancy.id);
 
-  const questions = await readTestQuestions(page);
-  if (!questions.length) return false;
-
-  const answers = answerAll(questions.map((q) => q.question), rules);
-  if (!answers.every((a) => a != null)) return false; // хоть один вопрос не размечен — форма не трогается
-
-  return fillTestForm(page, answers, humanize);
-}
-
-/** Один отклик. Возвращает {status, detail}. Бросает ProtectionDetected при
- *  капче — это останавливает весь прогон, а не только эту вакансию. */
-async function applyToVacancy(page, vacancy, cfg, live) {
-  const humanize = humanizeSettings(cfg);
-  await openVacancy(page, vacancy.url);
-  if (live) await assertNoProtection(page);
-
-  // Логин-стена бьёт на уровне всей сессии — вернуть сигнал наверх, а не
-  // пытаться откликнуться на мёртвой сессии дальше по очереди.
-  if (isLoginRequired(page)) return { status: "login_required", detail: "нужен вход на hh.ru" };
-
-  if (await verifyApplied(page)) {
-    // Отклик мог уйти без письма — например, прошлый заход оборвался между
-    // отправкой и прикреплением. Кнопка «прикрепить сопроводительное» жива
-    // ограниченное время, так что дописываем письмо, пока она есть.
-    const canAttach = live && vacancy.letter && (await hasAttachLetterOption(page));
-    if (canAttach) {
-      try {
-        await attachCoverLetter(page, vacancy.letter, humanize);
-        return { status: "applied", detail: "отклик был отправлен ранее, письмо дописано" };
-      } catch (e) {
-        return { status: "applied", detail: `отклик есть, письмо прикрепить не вышло: ${String(e.message || e).split("\n")[0]}` };
-      }
-    }
-    return { status: "applied", detail: "отклик уже был на странице" };
+  if (state.alreadyApplied) {
+    return { status: "applied", detail: "отклик уже был" };
   }
 
-  if (!(await hasRespondButton(page))) {
-    return { status: "needs_llm", detail: "кнопка отклика не найдена — нестандартная страница" };
+  if (state.archived) {
+    // Ранее отправленный отклик на архивной вакансии узнаём по реестру: сама
+    // страница про него уже не говорит, и живой `applied` не должен
+    // превратиться в `failed`.
+    return vacancy.status === "applied"
+      ? { status: "applied", detail: "вакансия в архиве, отклик был отправлен ранее" }
+      : { status: "failed", detail: "вакансия в архиве — откликнуться нельзя" };
+  }
+
+  if (state.responseImpossible) {
+    return { status: "failed", detail: "hh.ru не разрешает отклик на эту вакансию" };
+  }
+
+  if (state.hasTest) {
+    return { status: "needs_llm", detail: "тест работодателя — нужен агент" };
+  }
+
+  const letter = vacancy.letter ?? "";
+  if (state.letterMaxLength && letter.length > state.letterMaxLength) {
+    return {
+      status: "failed",
+      detail: `письмо длиннее допустимого: ${letter.length} против ${state.letterMaxLength}`,
+    };
   }
 
   if (!live) {
-    return { status: "dry_run_ok", detail: "кнопка отклика на месте; в боевом режиме ушло бы письмо" };
+    return { status: "dry_run_ok", detail: "отклик возможен; в боевом режиме ушло бы письмо" };
   }
 
-  // Читаем вакансию, прежде чем откликнуться — не мгновенный переход к кнопке.
-  await emulateReading(page, humanize);
-  await clickRespondButton(page);
-  await assertNoProtection(page);
-
-  // Промежуточная модалка «вакансия из другой страны».
-  await dismissRelocationWarning(page);
-
-  try {
-    if (await hasLetterModal(page)) {
-      await submitViaModal(page, vacancy.letter, { resumeTitle: cfg.resume_title, humanize });
-    } else if (await verifyApplied(page)) {
-      await attachCoverLetter(page, vacancy.letter, humanize);
-    } else {
-      // Форма с вопросами работодателя: если все вопросы размечены правилами
-      // custom_answers — закрываем её сами; иначе отвечать по резюме — работа
-      // для модели, а не для скрипта (полумеры тут хуже, чем передача целиком).
-      const closed = await tryCloseTestForm(page, customAnswers(cfg), humanize);
-      if (!closed) {
-        return { status: "needs_llm", detail: "похоже на тест работодателя — нужен агент" };
-      }
-      // Форма отправлена — письмо, как и в сценарии B, уходит отдельным шагом
-      // через прикрепление (SKILL.md → Scenario C, шаг 3).
-      await attachCoverLetter(page, vacancy.letter, humanize);
-    }
-  } catch (e) {
-    if (e instanceof ProtectionDetected) throw e;
-    return { status: "needs_llm", detail: `механика не отработала: ${String(e.message || e).split("\n")[0]}` };
+  // Сценарий назначает hh.ru. Нас интересует одно: не оказался ли он тестом,
+  // которого не было видно в состоянии вакансии.
+  const type = await checkResponseType(client, vacancy.id).catch(() => null);
+  if (type && String(type).toLowerCase().includes("test")) {
+    return { status: "needs_llm", detail: `hh.ru назначил сценарий «${type}» — нужен агент` };
   }
 
-  // Проверка результата — единственный источник правды об успехе.
-  await openVacancy(page, vacancy.url);
-  await assertNoProtection(page);
-  return (await verifyApplied(page))
-    ? { status: "applied", detail: "письмо отправлено" }
-    : { status: "failed", detail: "после отправки страница не показывает «Вы откликнулись»" };
+  const sent = await submitResponse(client, {
+    vacancyId: vacancy.id,
+    resumeHash,
+    letter,
+  });
+  if (!sent.ok) return { status: "failed", detail: sent.detail };
+
+  // Подтверждение — не код ответа, а состояние вакансии после отправки.
+  const after = await readVacancyState(client, vacancy.id).catch(() => null);
+  if (after && !after.alreadyApplied) {
+    return { status: "failed", detail: "hh.ru принял запрос, но отклик на вакансии не появился" };
+  }
+  return { status: "applied", detail: sent.detail };
 }
 
 // ---------- основной проход ----------
@@ -173,61 +134,87 @@ export async function applyToVacancies({ live = false, limit, id, log = () => {}
     .filter((v) => (id ? String(v.id) === String(id) : v.status === "matched" && v.letter))
     .slice(0, limit ?? Infinity);
 
+  const empty = {
+    applied: 0, needsLlm: [], failed: [], results: [], dryRun: !live,
+    warnings: [], loginRequired: false, protectionDetected: false,
+  };
+
   if (!queue.length) {
     log("нечего отправлять");
-    return { applied: 0, needsLlm: [], failed: [], results: [], dryRun: !live, warnings: [], loginRequired: false, protectionDetected: false };
+    return empty;
   }
 
   const cfg = requireConfig();
   const [minPause, maxPause] = cfg.pause_between_applies_sec ?? [5, 15];
-  const { context, profile } = await launch({ headless: false });
-  log(`профиль: ${profile.name}${live ? "" : " · DRY-RUN, отклики не отправляются"}`);
-  const page = await context.newPage();
+
+  let client;
+  let resumeHash;
+  try {
+    ({ client } = clientFromStored());
+    // Резюме читается один раз на прогон: внутри прогона оно не меняется, а
+    // отклик без верного хеша ушёл бы от чужого имени.
+    resumeHash = pickResume(await readResumes(client), cfg.resume_title).hash;
+  } catch (e) {
+    if (e instanceof SessionExpired) {
+      log(e.message);
+      notifySessionDead(e.message);
+      return { ...empty, loginRequired: true };
+    }
+    throw e;
+  }
+
+  log(`резюме: ${resumeHash}${live ? "" : " · DRY-RUN, отклики не отправляются"}`);
 
   const results = [];
   const warnings = [];
   let loginRequired = false;
   let protectionDetected = false;
 
-  try {
-    for (const [i, vacancy] of queue.entries()) {
-      let r;
-      try {
-        r = await applyToVacancy(page, vacancy, cfg, live);
-      } catch (e) {
-        if (e instanceof ProtectionDetected) {
-          // Сигнал «сбавь темп» для всей сессии, не для одной вакансии:
-          // остальная очередь остаётся необработанной — дирижёр должен
-          // остановиться, а не пробовать следующую запись с той же (уже
-          // отмеченной) сессии.
-          protectionDetected = true;
-          warnings.push(`обнаружена защита hh.ru — ${e.message}`);
-          notifyProtection(e.message);
-          break;
-        }
-        throw e; // неожиданная ошибка — не наша забота гасить её тут
-      }
-
-      if (r.status === "login_required") {
-        loginRequired = true;
+  for (const [i, vacancy] of queue.entries()) {
+    let r;
+    try {
+      r = await applyToVacancy(client, vacancy, resumeHash, live);
+    } catch (e) {
+      // Капча — сигнал «сбавь темп» для всей сессии, а не для одной вакансии:
+      // продолжать с уже отмеченной сессии значит углублять проблему.
+      if (e instanceof ProtectionDetected) {
+        protectionDetected = true;
+        warnings.push(`обнаружена защита hh.ru — ${e.message}`);
+        notifyProtection(e.message);
         break;
       }
-
-      log(`${vacancy.id} ${vacancy.title ?? ""} → ${r.status}: ${r.detail}`);
-      results.push({ id: vacancy.id, title: vacancy.title ?? null, status: r.status, detail: r.detail });
-
-      if (live && (r.status === "applied" || r.status === "failed")) {
-        const ok = setStatus(vacancy.id, r.status, r.detail);
-        if (!ok) warnings.push(`${vacancy.id}: не удалось точечно обновить статус в реестре`);
-      }
-
-      if (i < queue.length - 1) {
-        const pause = minPause + Math.random() * (maxPause - minPause);
-        await sleep(pause * 1000);
+      // Отказ площадки по одной вакансии не должен ронять очередь: остальные
+      // записи к нему отношения не имеют.
+      if (e instanceof HhRequestError) {
+        r = { status: "failed", detail: e.message };
+      } else {
+        throw e;
       }
     }
-  } finally {
-    await context.close().catch(() => {});
+
+    // Сессия могла умереть посреди прогона — это состояние всей очереди, а не
+    // одной записи. Судим только по явному «аноним»: отсутствие роли значит
+    // «сервер о ней не говорил», а не «сессии нет».
+    if (client.sessionExpired()) {
+      const message = "сессия hh.ru перестала действовать посреди прогона — нужен вход: ./bin/login.sh";
+      loginRequired = true;
+      warnings.push(message);
+      notifySessionDead(message);
+      break;
+    }
+
+    log(`${vacancy.id} ${vacancy.title ?? ""} → ${r.status}: ${r.detail}`);
+    results.push({ id: vacancy.id, title: vacancy.title ?? null, status: r.status, detail: r.detail });
+
+    if (live && (r.status === "applied" || r.status === "failed")) {
+      const ok = setStatus(vacancy.id, r.status, r.detail);
+      if (!ok) warnings.push(`${vacancy.id}: не удалось точечно обновить статус в реестре`);
+    }
+
+    if (i < queue.length - 1) {
+      const pause = minPause + Math.random() * (maxPause - minPause);
+      await sleep(pause * 1000);
+    }
   }
 
   const applied = results.filter((r) => r.status === "applied").length;

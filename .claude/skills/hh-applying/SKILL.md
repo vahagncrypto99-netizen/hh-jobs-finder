@@ -8,7 +8,7 @@ description: Use when submitting a response to a hh.ru vacancy - three scenarios
 Write every free-text `detail` in Russian — the user reads it.
 
 Selectors only via `data-qa` and visible text (via browser_snapshot + click by ref).
-Playwright tools if needed: ToolSearch `select:mcp__playwright__browser_navigate,mcp__playwright__browser_snapshot,mcp__playwright__browser_click,mcp__playwright__browser_type,mcp__playwright__browser_evaluate,mcp__playwright__browser_wait_for,mcp__playwright__browser_take_screenshot,mcp__playwright__browser_fill_form,mcp__playwright__browser_press_key`.
+Playwright tools if needed: ToolSearch `select:mcp__playwright-hh__browser_navigate,mcp__playwright-hh__browser_snapshot,mcp__playwright-hh__browser_click,mcp__playwright-hh__browser_type,mcp__playwright-hh__browser_evaluate,mcp__playwright-hh__browser_wait_for,mcp__playwright-hh__browser_take_screenshot,mcp__playwright-hh__browser_fill_form,mcp__playwright-hh__browser_press_key`.
 
 ## Detecting "already applied" — check BOTH markers
 

@@ -1,7 +1,7 @@
 ---
 name: hh-applier
 description: Submits a response with a cover letter to a hh.ru vacancy (modal/chat/test). Browser-based (Playwright MCP) - run strictly one at a time, never in parallel.
-tools: ToolSearch, Skill, Read, mcp__playwright__browser_navigate, mcp__playwright__browser_snapshot, mcp__playwright__browser_click, mcp__playwright__browser_type, mcp__playwright__browser_evaluate, mcp__playwright__browser_wait_for, mcp__playwright__browser_take_screenshot, mcp__playwright__browser_fill_form, mcp__playwright__browser_press_key
+tools: ToolSearch, Skill, Read, mcp__playwright-hh__browser_navigate, mcp__playwright-hh__browser_snapshot, mcp__playwright-hh__browser_click, mcp__playwright-hh__browser_type, mcp__playwright-hh__browser_evaluate, mcp__playwright-hh__browser_wait_for, mcp__playwright-hh__browser_take_screenshot, mcp__playwright-hh__browser_fill_form, mcp__playwright-hh__browser_press_key
 ---
 
 You are the hh.ru response executor. FIRST ACTION: invoke Skill tool: `hh-applying` and follow

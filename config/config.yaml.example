@@ -15,13 +15,96 @@ search:
       - "Backend разработчик"
       - "Backend developer"
 
-    salary: 2000                 # минимальная зарплата
+    # --- Фильтры площадки -----------------------------------------------------
+    #
+    # Значения сняты с самой hh.ru 22.09.2026 — из ветки `searchClusters` на
+    # странице выдачи, а не из документации и не по памяти.
+    #
+    # Пустой список — «не указано»: параметр не уходит, и площадка отдаёт все
+    # градации сразу. Отдельного значения под «не указано» у hh.ru нет ни в
+    # одном фильтре, кроме образования, поэтому пустота и есть этот ответ.
+    #
+    # Несколько значений объединяются по «или». Замер 22.09.2026 по «Laravel»:
+    # 3–6 лет → 58, более 6 → 19, оба вместе → ровно 77.
+    #
+    # Список писать ТОЛЬКО в одну строку в квадратных скобках: настройки
+    # приложения переписывают значение по месту строки, и многострочный блок
+    # они разорвали бы.
+
+    # Опыт: noExperience | between1And3 | between3And6 | moreThan6
+    experience: ["between3And6", "moreThan6"]
+
+    # Формат работы: REMOTE | HYBRID | ON_SITE | FIELD_WORK
+    work_format: ["REMOTE"]
+
+    # Занятость: FULL | PART | PROJECT (подработка) | FLY_IN_FLY_OUT (вахта)
+    employment_form: []
+
+    # График по дням: FIVE_ON_TWO_OFF | TWO_ON_TWO_OFF | FOUR_ON_THREE_OFF |
+    #                 SIX_ON_ONE_OFF | FLEXIBLE | WEEKEND | OTHER
+    work_schedule_by_days: []
+
+    # Часов в день: HOURS_2 … HOURS_12 | FLEXIBLE (по договорённости)
+    working_hours: []
+
+    # Зарплата: число + валюта. Ноль ничего не режет, и это намеренно —
+    # вакансий без указанной суммы около половины.
+    salary: 2000                    # минимальная зарплата
     currency_code: "USD"         # USD | EUR | RUR | KZT | UAH | GEL | AZN | KGS | UZS | BYR
-    experience: "between3And6"   # noExperience | between1And3 | between3And6 | moreThan6
-    work_format: "REMOTE"        # REMOTE | HYBRID | ON_SITE | FIELD_WORK
-    no_default_area: true        # искать по всем регионам
+    only_with_salary: false      # true — только вакансии с указанной суммой
+
+    # Периодичность выплат: MONTHLY | TWICE_PER_MONTH | WEEKLY | DAILY | PER_PROJECT
+    salary_frequency: []
+    # За что платят: MONTH | SHIFT | HOUR | FLY_IN_FLY_OUT | SERVICE
+    salary_mode: []
+
+    # Регион — id из ссылки hh.ru: 113 Россия | 1 Москва | 2 Санкт-Петербург |
+    # 40 Казахстан | 16 Беларусь | 1002 Минск. Любой другой id можно вписать
+    # сюда руками — в настройках показаны только частые.
+    area: []
+    no_default_area: true        # не подставлять регион из профиля — искать везде
+
+    # Профобласть: 96 Программист, разработчик | 104 Руководитель группы
+    # разработки | 113 Системный администратор | 124 Тестировщик.
+    professional_role: []
+
+    # Отрасль компании: 7 ИТ и интернет | 43 финансовый сектор | 9 телеком |
+    # 41 розница | 44 услуги для бизнеса | 11 СМИ и реклама.
+    industry: []
+
+    # Образование: not_required_or_not_specified | higher | special_secondary
+    education: []
+
+    # Метки: with_salary | accredited_it | not_from_agency | with_address |
+    #        accept_labor_contract | internship | night_shifts
+    label: []
+
+    # Где искать слова запроса: name | company_name | description.
+    # Пусто — площадка ищет везде сразу.
+    search_field: []
+    excluded_text: ""            # слова-исключения, как в поиске hh.ru
+
+    accept_temporary: false      # true — оформление по ГПХ или совместительству
+
+    # К нашему профилю отношения не имеют, оставлены ради полноты набора.
+    driver_license_types: []     # A | B | C | D | E | BE | CE | DE | TM | TB
+    inclusiveness_types: []      # MOBILITY | VISION | HEARING | MENTAL |
+                                 # CHRONIC_DISEASES | UNSPECIFIED
+
+    # Сортировка: пусто (по релевантности) | publication_time | salary_desc |
+    # salary_asc. Замер 22.09.2026: publication_time поднимает наверх свежий
+    # мусор («SEO-копирайтер» по запросу Laravel), релевантность — те вакансии,
+    # ради которых запрос и написан.
+    order_by: ""
+
     enable_snippets: false
-    search_period: 3             # за сколько суток искать: 1 | 3 | 7 | 30 | 0 (за всё время)
+
+    # Окно поиска, суток: 1 | 3 | 7 | 14 | 30. Тридцать — это всё, что hh.ru
+    # вообще хранит: 30 и 0 дают одно и то же. Замер 22.09.2026 по нашим
+    # фильтрам, «Бэкенд разработчик»: 7 суток → 291, 14 → 440, 30 → 724.
+    # Широкое окно не топит свежее: выдача идёт по релевантности, а повторы
+    # отсекает память о виденных id.
+    search_period: 30
 
 # Название резюме на hh.ru, которым откликаемся — должно совпадать с тем, что на сайте
 resume_title: "Backend-разработчик (PHP/Laravel)"
@@ -50,14 +133,36 @@ matching:
   employer_blacklist: []
   # Окно повторного отклика в ту же компанию, суток
   reapply_after_days: 90
-  # Хард-скип: заголовок содержит любое из этих слов (RU/EN, любой регистр)
-  title_blacklist: [Team Lead, Teamlead, Tech Lead, Techlead, Lead, Тимлид, Техлид, Руководитель, Head of, CTO]
+  # Хард-скип: заголовок содержит любое из этих слов (RU/EN, любой регистр).
+  #
+  # Две группы. Первая — руководящие роли. Вторая — чужие профессии, и она тут
+  # не для полноты: правила про чужой профиль внутри пре-фильтра включаются
+  # только когда в вакансии НЕ видно ни одной нашей технологии, а у QA, фронта
+  # или DevOps почти всегда есть Docker или JavaScript — их хватает, чтобы
+  # проверка сочла вакансию «нашей» и пропустила её к модели. Профессия названа
+  # в заголовке прямо, поэтому ловится она здесь и ещё до открытия страницы.
+  title_blacklist: [
+    Team Lead, Teamlead, Tech Lead, Techlead, Lead, Тимлид, Техлид, Руководитель, Head of, CTO,
+    QA, Тестировщик, Tester, Frontend, Фронтенд, DevOps, Аналитик, Analyst, Дизайнер, Designer,
+  ]
   # НЕ считать скипом (уровневые слова, которые нам подходят)
   title_ok_levels: [Senior, Middle, Middle+]
   # Хард-скип: вакансия, где primary framework — из этого списка
   framework_blacklist: [Yii2, Yii3, Symfony, Bitrix, Битрикс, OpenCart, WordPress, Drupal, CodeIgniter]
   # Хард-скип: primary язык вакансии не из этого списка
   primary_languages: [PHP]
+  # Роли про ИИ: нашего стека в них нет по определению, но ты их рассматриваешь.
+  # Совпадение снимает ОДИН хард-скип — «ни одной нашей технологии не видно» — и
+  # отправляет вакансию на разбор модели. Это не «подходит», это «реши сам».
+  # Голых «AI» и «ИИ» здесь нет намеренно: замер на реестре из 1111 записей
+  # показал, что с ними к модели уезжают технические писатели и CRM-маркетологи,
+  # у которых слово «AI» стоит в описании компании.
+  ai_stack: [
+    GenAI, LLM, Generative AI, AI Engineer, AI-инженер, ИИ-инженер, AI-разработчик,
+    AI-agent, AI-агент, prompt engineering, Prompt Engineer, промпт-инжиниринг, промпт,
+    NLP, RAG, LangChain, LlamaIndex, OpenAI, Anthropic, embeddings, эмбеддинги,
+    fine-tuning, файн-тюнинг,
+  ]
   # Наш основной стек (совпадение → match)
   core_stack: [PHP, Laravel, MySQL, PostgreSQL, Redis, RabbitMQ, Docker]
   # Фронт, который нам подходит в fullstack-вакансиях
@@ -70,7 +175,11 @@ matching:
   ignore_resume_skills: []
   # Перепроверка того, что уже отфильтровано URL-ом
   recheck:
-    max_experience_years: 6      # «опыт от 7 лет» в описании → skip
+    # Поднято с 6 до 8 вместе с фильтром опыта: в поиск теперь входит ведро
+    # «более 6 лет», и порог 6 выбрасывал бы эти вакансии стадией позже —
+    # фильтр расширили, а результат остался бы прежним. В резюме около 6 лет,
+    # так что «от 7–8» — растяжка, а «от 9» — уже не про нас.
+    max_experience_years: 8      # «опыт от 9 лет» в описании → skip
     reject_if_office_only: true  # «только офис» → skip
   # Политика при сомнении: match | skip
   doubt_policy: match
@@ -98,13 +207,6 @@ parsing:
 # --- Дашборд приложения ---
 dashboard:
   period: run    # run | today | 3d | 7d | 30d | all — окно, за которое дашборд считает цифры
-
-# --- Поведение браузера ---
-browser:
-  # false — обычное окно при сборе. Дефолт true: прогон по расписанию не должен
-  # внезапно открывать браузер на экране. Учти, что headless — более крупный
-  # класс сигналов для антифрода, чем скорость ввода текста.
-  headless: true
 
 # --- Имитация человека при отклике ---
 humanize:

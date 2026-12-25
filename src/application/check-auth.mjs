@@ -1,48 +1,48 @@
-// Проверка авторизации hh.ru — без ИИ: открываем тот же профиль браузера,
-// которым ходит весь пайплайн, и смотрим, отдаёт ли hh.ru страницу резюме.
+// Проверка авторизации hh.ru — один HTTP-запрос, без браузера и без ИИ.
+//
+// Раньше здесь запускался headless Chrome и разбиралась разметка кабинета:
+// секунды работы и целый браузер ради булева значения. Причина была в том, что
+// адрес /applicant/resumes сам по себе ничего не доказывал — hh.ru отдаёт его и
+// разлогиненному, без редиректа на форму входа, — и приходилось искать сигналы
+// присутствия в DOM.
+//
+// Признак нашёлся дешевле: cookie `hhrole`. Замер 07.09.2026 — у анонима
+// `anonymous`, у вошедшего соискателя `applicant`, и сервер выставляет её сам на
+// любом ответе. Одно значение вместо двух ожиданий разметки.
+//
+// Заодно это закрывает старую беду, описанную в отчёте о простое: профиль без
+// входа и отсутствующий профиль давали один код выхода при разных причинах.
+// Теперь причины разные и называются по-разному.
 //
 // Импортируемый сценарий: код возврата и формат вывода выбирает точка входа,
 // здесь — только результат проверки.
 
-import { launch } from "../adapters/hh/browser.mjs";
-import { readAuthState } from "../adapters/hh/resume-page.mjs";
+import { clientFromStored, SessionExpired, HhRequestError } from "../adapters/hh/api.mjs";
 
 /**
  * @param {{ log?: (msg: string) => void }} [opts]
  * @returns {Promise<{ ok: boolean, message: string }>}
  */
 export async function checkAuth({ log = () => {} } = {}) {
-  let context, profile;
+  let result;
   try {
-    // Headless всегда: это фоновая проверка, а не боевой заход, ей не место на
-    // экране пользователя — тем более что config.yaml → browser.headless тут
-    // ни при чём, это отдельная быстрая диагностика.
-    ({ context, profile } = await launch({ headless: true }));
+    const { client, session } = clientFromStored();
+    result = (await client.authorized())
+      ? { ok: true, message: "сессия жива (hhrole=applicant)" }
+      : {
+          ok: false,
+          message:
+            `hh.ru не признаёт сессию (hhrole=${session.role() ?? "не выдана"}) — ` +
+            "нажми «Авторизация» или ./bin/login.sh",
+        };
   } catch (e) {
-    const message = String(e.message || e);
-    log(message);
-    return { ok: false, message };
+    // Три разные причины отказа, и каждая называется своим именем: отсутствие
+    // сессии лечится входом, отказ сети — повтором, всё прочее — разбором.
+    if (e instanceof SessionExpired) result = { ok: false, message: e.message };
+    else if (e instanceof HhRequestError) result = { ok: false, message: e.message };
+    else result = { ok: false, message: `ошибка проверки: ${String(e.message || e).split("\n")[0]}` };
   }
 
-  try {
-    const page = await context.newPage();
-    const { loggedIn, hasResume, url } = await readAuthState(page);
-
-    let result;
-    if (loggedIn && hasResume) {
-      result = { ok: true, message: `резюме доступны (профиль ${profile.name}, ${profile.cookies} cookies)` };
-    } else if (loggedIn) {
-      result = { ok: true, message: `сессия жива, но список резюме не отрисовался (${url})` };
-    } else {
-      result = { ok: false, message: "hh.ru редиректит на вход — выполни: claude → /hh:login" };
-    }
-    log(result.message);
-    return result;
-  } catch (e) {
-    const message = `ошибка проверки: ${String(e.message || e).split("\n")[0]}`;
-    log(message);
-    return { ok: false, message };
-  } finally {
-    await context.close().catch(() => {});
-  }
+  log(result.message);
+  return result;
 }

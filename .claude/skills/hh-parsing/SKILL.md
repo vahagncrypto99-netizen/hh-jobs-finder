@@ -10,8 +10,8 @@ description: Use when collecting/parsing hh.ru vacancy search results and vacanc
   Known exception: the search-card salary has no `data-qa`; use the partial-class selector
   `[class*="compensation-labels"]` from the extractor below. If it stops matching, return
   `salary: null` — do not hunt for hashed class names.
-- Extract via `mcp__playwright__browser_evaluate` in a single JS call (fast, no giant snapshots).
-- If the Playwright tools aren't loaded — ToolSearch first: `select:mcp__playwright__browser_navigate,mcp__playwright__browser_evaluate,mcp__playwright__browser_wait_for,mcp__playwright__browser_snapshot,mcp__playwright__browser_take_screenshot,mcp__playwright__browser_click`.
+- Extract via `mcp__playwright-hh__browser_evaluate` in a single JS call (fast, no giant snapshots).
+- If the Playwright tools aren't loaded — ToolSearch first: `select:mcp__playwright-hh__browser_navigate,mcp__playwright-hh__browser_evaluate,mcp__playwright-hh__browser_wait_for,mcp__playwright-hh__browser_snapshot,mcp__playwright-hh__browser_take_screenshot,mcp__playwright-hh__browser_click`.
 
 ## Login check (do this FIRST)
 After navigating to search_url, run evaluate:

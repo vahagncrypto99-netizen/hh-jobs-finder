@@ -20,11 +20,24 @@ export const readRaw = () => (existsSync(REGISTRY_FILE) ? readFileSync(REGISTRY_
 /** Разобранный реестр списком записей. */
 export const readAll = () => parseYaml(readRaw()) ?? [];
 
+/**
+ * Начало записи в сыром тексте — единственное место, где известен её вид.
+ *
+ * Кавычки допускаются любые, и это не вольность: YAML законно пишет строку из
+ * цифр и двойными, и одинарными, а реестр правят несколько рук — writer
+ * пайплайна и разовые скрипты. Пока regex знал только двойные, сторонний проход
+ * через `yaml.dump` перевёл все 723 записи в одинарные и молча выключил
+ * дедупликацию вместе с точечной правкой статусов: `entryBlocks` находил ноль
+ * записей, а `knownIds` возвращал пустое множество — то есть прогон собрал бы
+ * заново весь реестр и не смог записать ни одного статуса.
+ */
+const ID_LINE = /^- id: ["']?(\d+)["']?/gm;
+
 /** id всех известных вакансий — по ним идёт дедупликация между прогонами.
  *  Regex по сырому тексту, а не разбор YAML: файл под 300 КБ, а нужен один
  *  столбец. */
 export const knownIds = () =>
-  new Set([...readRaw().matchAll(/^- id: "(\d+)"/gm)].map((m) => m[1]));
+  new Set([...readRaw().matchAll(ID_LINE)].map((m) => m[1]));
 
 /** Экранирование строки для YAML в том же виде, в каком реестр писался всегда. */
 export const yamlString = (value) =>
@@ -44,7 +57,7 @@ export function append(blocks) {
 
 /** Границы записей в сыром тексте — чтобы править точечно, не переписывая файл. */
 export function entryBlocks(text = readRaw()) {
-  const starts = [...text.matchAll(/^- id: "(\d+)"/gm)];
+  const starts = [...text.matchAll(ID_LINE)];
   return starts.map((match, i) => ({
     id: match[1],
     start: match.index,

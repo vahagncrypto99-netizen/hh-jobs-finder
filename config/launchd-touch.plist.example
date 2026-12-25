@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Шаблон отдельного агента поднятия резюме. Реальный
+  com.hh-snipe-work.touch.plist генерируется из него скриптом
+  bin/install-touch-schedule.sh и в git не попадает.
+
+  Почему отдельный агент, а не лишние слоты в расписании прогона: прогон стоит
+  запросов к модели и рассылает отклики, а поднятие — это один HTTP-запрос без
+  ИИ. Гонять весь пайплайн шесть раз в сутки ради него значило бы платить
+  моделью за операцию ценой в один запрос.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.hh-snipe-work.touch</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>__REPO_ROOT__/bin/touch-resume.sh</string>
+        <string>--json</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>__REPO_ROOT__</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>__HOME__/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    </dict>
+
+    <!--
+      Каждые 4,5 часа (16200 с). Интервал задаётся временем, а не часами суток:
+      hh.ru разрешает поднимать раз в четыре часа от ПРОШЛОГО поднятия, и
+      привязка к часам суток съезжала бы относительно этого окна.
+
+      Запас в полчаса сверх четырёх часов — намеренный: сработавший ровно в
+      четыре часа агент попал бы в границу окна, и половина попыток уходила бы
+      впустую из-за секундных расхождений.
+    -->
+    <key>StartInterval</key>
+    <integer>16200</integer>
+
+    <!--
+      Поднять и при загрузке агента: иначе после перезагрузки машины первое
+      поднятие пришлось бы ждать 4,5 часа. Слишком ранний запуск ничего не
+      портит — скрипт спрашивает hh.ru и молча выходит.
+    -->
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>StandardOutPath</key>
+    <string>__REPO_ROOT__/data/run-reports/touch.log</string>
+    <key>StandardErrorPath</key>
+    <string>__REPO_ROOT__/data/run-reports/touch.err.log</string>
+</dict>
+</plist>

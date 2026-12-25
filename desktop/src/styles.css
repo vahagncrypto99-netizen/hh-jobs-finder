@@ -12,6 +12,15 @@
   --muted: rgba(235, 235, 245, 0.55);
   --accent: #0a84ff;
   --on-accent: #ffffff;
+  /* Мягкий акцент для крупных поверхностей: сквозь него виден материал окна,
+     поэтому кнопка во всю ширину остаётся частью стекла, а не наклейкой. */
+  --accent-soft: rgba(10, 132, 255, 0.20);
+  --accent-soft-hover: rgba(10, 132, 255, 0.30);
+  --accent-soft-press: rgba(10, 132, 255, 0.40);
+  --accent-line: rgba(10, 132, 255, 0.45);
+  --danger: #ff453a;
+  --danger-soft: rgba(255, 69, 58, 0.18);
+  --danger-line: rgba(255, 69, 58, 0.42);
   --green: #30d158;
   --popover: #2b2b2d;
   --radius: 10px;
@@ -35,6 +44,13 @@
     --muted: rgba(60, 60, 67, 0.55);
     --accent: #007aff;
     --on-accent: #ffffff;
+    --accent-soft: rgba(0, 122, 255, 0.14);
+    --accent-soft-hover: rgba(0, 122, 255, 0.22);
+    --accent-soft-press: rgba(0, 122, 255, 0.30);
+    --accent-line: rgba(0, 122, 255, 0.40);
+    --danger: #ff3b30;
+    --danger-soft: rgba(255, 59, 48, 0.13);
+    --danger-line: rgba(255, 59, 48, 0.38);
     --green: #1faf4e;
     --popover: #f5f5f5;
   }
@@ -410,7 +426,12 @@ body.settings-open .app {
   font-size: 13px;
 }
 .panel-body {
-  padding: 14px;
+  /* Справа отступ меньше ровно на ширину скроллбара: он рисуется внутри
+     блока и иначе съедал правое поле — карточки visually уезжали влево.
+     `scrollbar-gutter` держит место всегда, поэтому вид не скачет между
+     вкладками, одна из которых умещается без прокрутки. */
+  padding: 14px 7px 14px 14px;
+  scrollbar-gutter: stable;
   overflow-y: auto;
 }
 .ghost-btn {
@@ -459,6 +480,47 @@ body.settings-open .app {
 .select:focus {
   background-color: var(--fill-hover);
 }
+/* Множественный выбор — чипсами, а не `select multiple`.
+   Системный список на macOS рисуется самой ОС: он игнорирует фон и радиусы и
+   выглядит белой заплатой на тёмной панели, а обычный клик в нём СБРАСЫВАЕТ
+   остальные значения — без cmd выбрать два нельзя, и человек молча теряет
+   настройку. Чипсы переключаются по одному клику и уже есть в этом интерфейсе. */
+/* `.card-row` объявлена ниже по файлу и при равной специфичности перебила бы
+   `display: block` своим flex — отсюда составной селектор. */
+.card-row.filter-row {
+  display: block;
+  padding: 10px 12px;
+}
+.card-row.filter-row .card-label {
+  display: block;
+  margin-bottom: 7px;
+}
+.chip-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip-opt {
+  background: var(--fill);
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 4px 9px;
+  font-size: 12px;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+.chip-opt:hover {
+  background: var(--fill-hover);
+}
+.chip-opt.active {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+/* «Не важно» подсвечивается наравне с остальными — синим.
+   Пробовал приглушённый вид (это ведь не значение, а его отсутствие) — и зря:
+   на панели, где выбранное всегда синее, тускло-серая «нажатая» кнопка
+   читается как ненажатая. Выбор есть выбор, и выглядеть он должен одинаково. */
 /* Base-branch chips: click = default (highlighted), ✕ = remove */
 .chips {
   display: flex;
@@ -586,14 +648,7 @@ label.card-row {
   align-items: center;
   gap: 8px;
 }
-.card-row input[type="checkbox"] {
-  accent-color: var(--accent);
-  cursor: pointer;
-  width: 15px;
-  height: 15px;
-  flex: none;
-  margin: 0;
-}
+
 .card-row .select {
   min-width: 0;
 }
@@ -838,14 +893,17 @@ label.card-row {
 .row-x:hover { color: var(--text); background: var(--fill-hover); }
 
 /* Schedule chips reuse the .chip-branch look */
-.sched-chip { display: inline-flex; align-items: center; gap: 6px; }
+.sched-chip { display: inline-flex; align-items: center; gap: 2px; padding: 3px 6px 3px 8px; }
 .sched-chip input[type="time"] {
   background: transparent;
   border: none;
   color: inherit;
   font: inherit;
   outline: none;
-  width: 56px;
+  /* Поле рисует значение вместе с иконкой часов: узкая ширина обрезала его до
+     «09:0», когда чипы переехали в одну строку с кнопкой. */
+  width: auto;
+  min-width: 66px;
 }
 
 /* Live log tail */
@@ -890,21 +948,8 @@ label.card-row {
   color: var(--muted);
 }
 .stat.on b { color: var(--accent); }
-#stage-label.busy { color: var(--accent); }
 #log-row { padding-top: 0; }
 #log-row .log { margin: 0; width: 100%; }
-
-/* От ленты остаётся одна строка: видно, что агент жив, а место под ней
-   принадлежит самим вакансиям. Полный лог — по кнопке Log. */
-.activity-line {
-  width: 100%;
-  font-size: 11px;
-  line-height: 1.45;
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 
 /* Заголовок группы с управлением справа: селектор периода, фильтр статуса. */
 .group-head {
@@ -996,6 +1041,8 @@ label.card-row {
 .vac-status.applied { color: var(--text-dim); }
 .vac-status.applied::before { color: var(--green); }
 .vac-status.matched::before { color: var(--accent); }
+.vac-status.interview { color: var(--text-dim); }
+.vac-status.interview::before { color: var(--green); }
 .vac-status.failed::before { color: #ff453a; }
 
 .vac-meta,
@@ -1039,34 +1086,188 @@ label.card-row {
   50%      { opacity: 0.35; transform: scale(0.72); }
 }
 
-/* Прогресс-бар: сколько собранных вакансий уже обработано. */
-.bar {
-  position: relative;
+
+
+/* Главное действие панели: одна широкая кнопка вместо строки с тремя.
+   Оформлена как остальные поверхности приложения — полупрозрачная заливка с
+   волосяной рамкой, сквозь которую виден материал окна. Сплошной цвет тут
+   выглядел наклейкой поверх стекла. */
+.big-btn {
   width: 100%;
-  height: 5px;
-  border-radius: 3px;
-  background: var(--fill-press);
-  overflow: hidden;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  background: var(--fill);
+  border: 1px solid var(--line);
+  color: var(--text);
+  -webkit-backdrop-filter: saturate(160%);
+  backdrop-filter: saturate(160%);
+  transition: background 0.12s ease, border-color 0.12s ease;
 }
-.bar-fill {
-  height: 100%;
-  width: 0;
-  border-radius: 3px;
-  background: var(--accent);
-  transition: width 0.4s ease;
+.big-btn:hover { background: var(--fill-hover); }
+.big-btn:active { background: var(--fill-press); }
+
+.big-btn.accent {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
 }
-/* Пока идёт сбор, общий объём работы ещё неизвестен — бегущая полоса
-   честнее, чем шкала, которая скачет от каждой найденной вакансии. */
-.bar.indeterminate .bar-fill {
-  width: 34%;
-  animation: slide 1.4s ease-in-out infinite;
+.big-btn.accent:hover { background: var(--accent-soft-hover); }
+.big-btn.accent:active { background: var(--accent-soft-press); }
+
+/* Холостой прогон не должен выглядеть как боевой: он нейтрально-серый, без
+   акцента — переключатель уехал в настройки, и цвет остался единственным,
+   что различает режимы с одного взгляда. */
+.big-btn.neutral { background: var(--fill); border-color: var(--line); color: var(--text-dim); }
+.big-btn.neutral:hover { background: var(--fill-hover); }
+
+.big-btn.danger {
+  background: var(--danger-soft);
+  border-color: var(--danger-line);
+  color: var(--danger);
 }
-@keyframes slide {
-  0%   { transform: translateX(-100%); }
-  100% { transform: translateX(330%); }
+.big-btn.danger:hover { background: var(--danger-soft); filter: brightness(1.15); }
+
+/* Счётчики без подписей крупным кеглем: цифры и так читаются, а место в
+   панели дороже. */
+.stats-row--compact { padding: 7px 12px; }
+.stats-row--compact .stat b { font-size: 13px; }
+.stats-row--compact .stat i { font-size: 9px; }
+
+
+
+/* Строка-раскрытие в идиоме Пункта управления macOS: иконка в круглом бейдже,
+   название, счётчик и шеврон. Голая подпись «Vacancies · 27» не читалась как
+   элемент управления — было неочевидно, что по ней вообще можно нажать. */
+.disclosure {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  background: none;
+  border: none;
+  border-bottom: 1px solid transparent;
+  font: inherit;
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
 }
-.bar-label {
-  font-size: 10.5px;
+.disclosure:hover { background: var(--fill-hover); }
+.disclosure.open { border-bottom-color: var(--line-soft); }
+
+.disclosure-icon {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.disclosure-icon svg { width: 15px; height: 15px; }
+/* Зелёный вариант — только у приглашений: единственный блок панели, который
+   просит действия, а не сообщает итог. */
+.disclosure-icon--win {
+  background: color-mix(in srgb, var(--green) 20%, transparent);
+  color: var(--green);
+}
+.disclosure-count.win { color: var(--green); }
+
+.disclosure-title {
+  flex: 1;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+/* Счётчик — отдельной плашкой, а не хвостом заголовка: так он читается как
+   значение строки, а не как часть названия. */
+.disclosure-count {
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+  background: var(--fill);
+  border-radius: 9px;
+  padding: 1px 7px;
+  min-width: 20px;
+  text-align: center;
+}
+.disclosure-count:empty { display: none; }
+
+.chevron {
+  flex: none;
+  display: grid;
+  place-items: center;
   color: var(--muted);
-  margin-top: 5px;
+  transition: transform 0.18s ease;
 }
+.chevron svg { width: 13px; height: 13px; }
+.disclosure.open .chevron { transform: rotate(90deg); }
+
+/* Фильтр по статусу живёт внутри раскрытого блока — снаружи он не нужен. */
+.seg-row { justify-content: flex-end; padding: 7px 12px; }
+
+/* Тумблер в идиоме системных переключателей macOS: строка «Планировщик» раньше
+   только сообщала состояние, а управлять расписанием можно было лишь из
+   терминала. Собран на чекбоксе, чтобы клавиатура и доступность работали сами. */
+.switch {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  cursor: pointer;
+}
+.switch input {
+  position: absolute;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+.switch-track {
+  width: 36px;
+  height: 21px;
+  border-radius: 11px;
+  background: var(--fill-press);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  transition: background 0.18s ease, box-shadow 0.18s ease;
+  position: relative;
+}
+.switch-track::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: #fff;
+  /* Мягкая тень: жёсткая делала кружок «наклейкой» поверх дорожки. */
+  box-shadow: 0 1px 1.5px rgba(0, 0, 0, 0.22), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+  transition: transform 0.18s ease;
+}
+.switch input:checked + .switch-track {
+  background: var(--accent);
+  box-shadow: none;
+}
+.switch input:checked + .switch-track::after { transform: translateX(15px); }
+.switch input:focus-visible + .switch-track { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Кнопка добавления времени стоит в одной строке с чипами, поэтому она узкая
+   и без подписи — рядом уже есть сами значения времени. */
+.add-time {
+  flex: none;
+  margin-left: 0;
+  padding: 5px 10px;
+  font-size: 13px;
+  line-height: 1;
+}
+
+/* В строке с кнопкой у чипов не должно быть нижнего отступа — он был нужен,
+   пока кнопка стояла отдельным рядом под ними. */
+.card-row #schedule-list.chips { flex: 1; margin-bottom: 0; }

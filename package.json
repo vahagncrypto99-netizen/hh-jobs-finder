@@ -1,5 +1,5 @@
 {
-  "name": "hh-jobs",
+  "name": "hh-snipe-work",
   "version": "0.1.0",
   "description": "Пайплайн авто-откликов hh.ru: домен, адаптеры, сценарии",
   "private": true,

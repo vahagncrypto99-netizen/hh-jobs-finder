@@ -139,6 +139,42 @@ check(
 // у пустой секции matching «не отсеивает ничего» означает конкретно отсутствие
 // СПИСКОВ ОТСЕВА (title_blacklist/framework_blacklist) при заданном core_stack —
 // именно это и не должно добавлять фильтрации сверх основного распознавания.
+// AI-роли: единственное исключение из «нашего стека не видно — отсев». Кейсы
+// взяты с реестра, на них и мерялась ширина списка ai_stack.
+const AI_M = { core_stack: ["PHP"], primary_languages: ["PHP"], ai_stack: ["GenAI", "LLM", "RAG"] };
+
+check(
+  "recordVerdict: «Senior GenAI Engineer» без нашего стека — молчит, решать модели",
+  recordVerdict(
+    { title: "Senior GenAI Engineer", skills: [], description: "Промпты, eval-сьюты, выбор моделей" },
+    AI_M,
+  ),
+  null,
+);
+check(
+  "recordVerdict: AI-маркер только в описании тоже снимает отсев",
+  recordVerdict(
+    { title: "Fullstack-разработчик", skills: [], description: "Строим RAG поверх наших данных" },
+    AI_M,
+  ),
+  null,
+);
+check(
+  "recordVerdict: AI-маркер НЕ отменяет чужой язык — Android с LLM всё равно отсев",
+  recordVerdict(
+    { title: "Android-разработчик", skills: ["Kotlin"], description: "Внедряем LLM в приложение" },
+    AI_M,
+  )?.rule,
+  "rival_language",
+);
+check(
+  "recordVerdict: без ai_stack в конфиге правило работает как прежде",
+  recordVerdict(
+    { title: "Senior GenAI Engineer", skills: [], description: "Промпты и eval-сьюты" },
+    { core_stack: ["PHP"], primary_languages: ["PHP"] },
+  )?.rule,
+  "no_our_stack",
+);
 check(
   "recordVerdict: отсутствующие title_blacklist/framework_blacklist не добавляют фильтрации, если core_stack узнан",
   recordVerdict(

@@ -1,6 +1,5 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -40,6 +39,27 @@ fn auth_log_path() -> PathBuf {
     repo_root().join("data/run-reports/app-auth-check.log")
 }
 
+fn login_log_path() -> PathBuf {
+    repo_root().join("data/run-reports/app-login.log")
+}
+
+fn last_run_path() -> PathBuf {
+    repo_root().join("data/last-run.json")
+}
+
+/// Итог последней попытки прогона — его пишет `bin/hh-snipe-work`.
+///
+/// Прогоны по расписанию приложение не порождает и кода их возврата не видит;
+/// а кондуктор и в поломку выходит нулём, потому что свою задачу — написать
+/// отчёт — выполнил. Этот файл и есть единственный канал правды о прогоне.
+fn run_status_path() -> PathBuf {
+    repo_root().join("data/run-status.json")
+}
+
+fn responses_path() -> PathBuf {
+    repo_root().join("data/responses.yaml")
+}
+
 fn registry_path() -> PathBuf {
     repo_root().join("data/vacancies-registry.yaml")
 }
@@ -52,141 +72,121 @@ fn init_log_path() -> PathBuf {
     repo_root().join("data/run-reports/app-init.log")
 }
 
-fn launchd_log_path() -> PathBuf {
-    repo_root().join("data/run-reports/launchd.log")
+
+// ---------- приглашения ----------
+//
+// Единственный счётчик панели, который приходит не из реестра вакансий, а от
+// трекера откликов. Он здесь потому, что реестр описывает воронку ДО отклика —
+// сколько нашли, сколько отсеяли, — и в день, когда рынок не дал ни одной новой
+// вакансии, панель показывает нули, хотя главное событие дня уже случилось:
+// работодатель позвал на собеседование.
+
+#[derive(Deserialize)]
+struct ResponseRecord {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    company: Option<String>,
+    #[serde(default)]
+    chat_id: Option<String>,
+    #[serde(default)]
+    has_new_messages: bool,
+    #[serde(default)]
+    last_message_at: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct Invitation {
+    id: String,
+    title: Option<String>,
+    company: Option<String>,
+    /// Куда ведёт карточка. Чат работодателя, если он есть: отвечают на
+    /// приглашение там, а не на странице вакансии.
+    url: String,
+    /// Последнее сообщение работодателя, миллисекунды эпохи.
+    at: Option<i64>,
+    unread: bool,
+}
+
+#[derive(Serialize)]
+pub struct Invitations {
+    count: i64,
+    /// Самое давнее письмо работодателя среди приглашений — миллисекунды эпохи.
+    /// Именно оно показывает, сколько человек уже тянет с ответом.
+    oldest_at: Option<i64>,
+    items: Vec<Invitation>,
+}
+
+/// Приглашения, ждущие ответа. `None` — файл не прочитался: показать ноль
+/// значило бы соврать молчанием ровно в том месте, ради которого счётчик и
+/// заведён.
+fn invitations() -> Option<Invitations> {
+    let raw = std::fs::read_to_string(responses_path()).ok()?;
+    let items: Vec<ResponseRecord> = serde_yaml::from_str(&raw).ok()?;
+
+    let mut out = Vec::new();
+    let mut oldest: Option<i64> = None;
+    for r in items.iter().filter(|r| r.state == "interview") {
+        let at = r
+            .last_message_at
+            .as_deref()
+            .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+            .map(|t| t.timestamp_millis());
+        if let Some(ms) = at {
+            oldest = Some(oldest.map_or(ms, |o: i64| o.min(ms)));
+        }
+        out.push(Invitation {
+            url: match r.chat_id.as_deref() {
+                Some(chat) if !chat.is_empty() => format!("https://chatik.hh.ru/chat/{chat}"),
+                _ => format!("https://hh.ru/vacancy/{}", r.id),
+            },
+            id: r.id.clone(),
+            title: r.title.clone(),
+            company: r.company.clone(),
+            at,
+            unread: r.has_new_messages,
+        });
+    }
+    // Самое давнее сверху: список читают сверху вниз, а отвечать первым делом
+    // нужно тому, кто ждёт дольше всех.
+    out.sort_by_key(|i| i.at.unwrap_or(i64::MAX));
+    Some(Invitations {
+        count: out.len() as i64,
+        oldest_at: oldest,
+        items: out,
+    })
+}
+
+/// Когда закончился последний прогон — по имени свежего отчёта.
+///
+/// Имя, а не время изменения файла: прогон называет отчёт своим стартовым
+/// штампом в местном времени, и это та же величина, которую человек видит
+/// внутри отчёта. Отчёт пишет КАЖДЫЙ прогон — и по расписанию, и ручной, и
+/// догоняющий, — поэтому источник не зависит от того, было ли открыто
+/// приложение.
+fn last_run_at() -> Option<i64> {
+    use chrono::{Local, NaiveDateTime, TimeZone};
+
+    let mut best: Option<NaiveDateTime> = None;
+    for entry in std::fs::read_dir(repo_root().join("data/run-reports")).ok()?.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let Some(stamp) = name.strip_suffix(".md") else { continue };
+        let Ok(dt) = NaiveDateTime::parse_from_str(stamp, "%Y-%m-%dT%H-%M-%S") else { continue };
+        if best.is_none_or(|b| dt > b) {
+            best = Some(dt);
+        }
+    }
+    Local.from_local_datetime(&best?).single().map(|t| t.timestamp_millis())
 }
 
 // ---------- run progress ----------
 
-/// Which pipeline stage the log last reported. The conductor dispatches named
-/// subagents, and the stream formatter prints them as `[subagent_type: hh-*]`.
-fn stage_from_log(text: &str) -> &'static str {
-    for line in text.lines().rev() {
-        if line.contains("hh-applier") {
-            return "Submitting applications";
-        }
-        if line.contains("hh-letter") {
-            return "Writing cover letters";
-        }
-        if line.contains("hh-analyzer") {
-            return "Analyzing vacancies";
-        }
-        if line.contains("hh-collector") {
-            return "Searching vacancies";
-        }
-        if line.starts_with("[done]") {
-            return "Finished";
-        }
-        if line.starts_with("[init]") {
-            return "Starting up";
-        }
-    }
-    ""
-}
-
-/// Turn one raw log line into a human-readable activity line.
-/// `None` = noise the user does not need to see.
-fn humanize_log_line(line: &str) -> Option<String> {
-    // Insight banners come wrapped in backticks (`★ Insight ───…`), so strip
-    // those before deciding what is noise — otherwise the check never fires.
-    let trimmed = line.trim().trim_matches('`').trim();
-    if trimmed.is_empty() || trimmed.starts_with('★') || trimmed.starts_with('─') {
-        return None;
-    }
-
-    if let Some(rest) = trimmed.strip_prefix("[done]") {
-        let turns = rest.split("turns:").nth(1).and_then(|s| s.split('|').next());
-        return Some(match turns {
-            Some(t) => format!("Finished — {} steps", t.trim()),
-            None => "Finished".into(),
-        });
-    }
-    if trimmed.starts_with("[init]") {
-        return Some("Session started".into());
-    }
-
-    // Tool calls: `  → Name [key: value]`
-    if let Some(rest) = trimmed.strip_prefix("→ ") {
-        let (name, arg) = match rest.split_once(" [") {
-            Some((n, a)) => (n, a.trim_end_matches(']')),
-            None => (rest, ""),
-        };
-        let value = arg.split_once(": ").map(|(_, v)| v).unwrap_or("");
-
-        return match name {
-            "Agent" | "Task" => Some(match value {
-                v if v.contains("collector") => "▸ Collector — searching vacancies".into(),
-                v if v.contains("analyzer") => "▸ Analyzer — matching against the resume".into(),
-                v if v.contains("letter") => "▸ Writing a cover letter".into(),
-                v if v.contains("applier") => "▸ Applier — submitting a response".into(),
-                v => format!("▸ {v}"),
-            }),
-            "mcp__playwright__browser_navigate" => {
-                if let Some(id) = value.rsplit("/vacancy/").next().filter(|s| *s != value) {
-                    Some(format!("opening vacancy {}", id.split(['?', '&']).next().unwrap_or(id)))
-                } else if value.contains("/search/vacancy") {
-                    let query = value
-                        .split("text=")
-                        .nth(1)
-                        .and_then(|s| s.split('&').next())
-                        .map(|s| s.replace('+', " "))
-                        .unwrap_or_default();
-                    Some(if query.is_empty() {
-                        "opening hh.ru search".into()
-                    } else {
-                        format!("searching: {query}")
-                    })
-                } else {
-                    Some("opening a page".into())
-                }
-            }
-            "mcp__playwright__browser_click" => Some("clicking".into()),
-            "mcp__playwright__browser_type" | "mcp__playwright__browser_fill_form" => {
-                Some("filling the form".into())
-            }
-            "Read" | "Write" | "Edit" => {
-                let file = value.rsplit('/').next().unwrap_or(value);
-                let verb = if name == "Read" { "reading" } else { "writing" };
-                Some(format!("{verb} {file}"))
-            }
-            "Skill" => Some(format!("skill: {value}")),
-            // Bash, ToolSearch and page reads (`browser_evaluate`/`snapshot`)
-            // fire between every navigation and only pad the feed — the
-            // pulsing status dot already says work is happening.
-            _ => None,
-        };
-    }
-
-    // Plain narration from the model — the most informative part of the log.
-    let clean = trimmed.replace("**", "").replace('`', "");
-    if clean.chars().count() > 160 {
-        return None; // long essays belong in the log file, not the panel
-    }
-    Some(clean)
-}
-
-/// The last few activity lines, consecutive duplicates collapsed.
-fn activity_feed(text: &str, limit: usize) -> Vec<String> {
-    let mut out: Vec<(String, usize)> = Vec::new();
-    for line in text.lines() {
-        let Some(msg) = humanize_log_line(line) else { continue };
-        match out.last_mut() {
-            Some((prev, n)) if *prev == msg => *n += 1,
-            _ => out.push((msg, 1)),
-        }
-    }
-    let start = out.len().saturating_sub(limit);
-    out[start..]
-        .iter()
-        .map(|(msg, n)| if *n > 1 { format!("{msg} ×{n}") } else { msg.clone() })
-        .collect()
-}
-
 #[derive(Serialize)]
 pub struct Progress {
-    stage: String,
-    /// Human-readable feed of what the pipeline is doing, oldest first.
-    activity: Vec<String>,
     /// The counts describe the run happening now rather than a date window.
     since_run: bool,
     found: i64,
@@ -197,42 +197,6 @@ pub struct Progress {
     failed: i64,
     /// Every entry in the registry, whatever the selected window.
     total: i64,
-    /// Entries collected before `collected_at` existed. They can only appear in
-    /// the unbounded window, and the panel has to say so — otherwise a "today"
-    /// filter reading zero looks like a bug.
-    undated: i64,
-}
-
-/// The log of the run happening now.
-///
-/// Picking by "is it external" breaks the moment the app restarts mid-run: it
-/// no longer owns the process, calls it external and reads the scheduler's log
-/// — which still holds *last night's* run. So take whichever log was written
-/// most recently, and keep only the part after the last `[init]` marker, so a
-/// previous run's tail can never be shown as current.
-fn read_run_log() -> String {
-    let newest = [manual_log_path(), launchd_log_path()]
-        .into_iter()
-        .filter_map(|p| {
-            let modified = std::fs::metadata(&p).and_then(|m| m.modified()).ok()?;
-            Some((modified, p))
-        })
-        .max_by_key(|(modified, _)| *modified)
-        .map(|(_, p)| p);
-
-    let Some(path) = newest else { return String::new() };
-    text_after_last_init(&std::fs::read_to_string(path).unwrap_or_default())
-}
-
-/// Keep only the current run: everything from the last `[init]` marker on.
-fn text_after_last_init(text: &str) -> String {
-    match text.rfind("\n[init]") {
-        Some(i) => text[i + 1..].to_string(),
-        None if text.starts_with("[init]") => text.to_string(),
-        // No marker at all: the file is from before this run — show nothing
-        // rather than yesterday's summary.
-        None => String::new(),
-    }
 }
 
 /// Entries belonging to the selected window.
@@ -241,11 +205,13 @@ fn text_after_last_init(text: &str) -> String {
 /// covers both freshly collected vacancies and the backlog of `pending` entries
 /// a run picks up from previous ones. Without a baseline — the app was started
 /// after the last run — there is no run to speak of, so it reads as the whole
-/// registry, exactly as the panel behaved before.
+/// registry — there is nothing to show, and the panel says so.
 fn select<'a>(items: &'a [Vacancy], period: Period, baseline: &Option<registry::Baseline>) -> Vec<&'a Vacancy> {
     match (period, baseline) {
         (Period::Run, Some(b)) => items.iter().filter(|v| !b.settled.contains(&v.id)).collect(),
-        (Period::Run, None) => items.iter().collect(),
+        // Снимка нет — значит прогонов ещё не было. Показать весь реестр
+        // означало бы соврать подписью окна; честнее пусто и объяснение в UI.
+        (Period::Run, None) => Vec::new(),
         _ => {
             let cutoff = registry::cutoff(period, Utc::now());
             items.iter().filter(|v| registry::in_window(v, cutoff)).collect()
@@ -253,35 +219,51 @@ fn select<'a>(items: &'a [Vacancy], period: Period, baseline: &Option<registry::
     }
 }
 
-fn progress(state: &RunState, pipe: &PipelineStatus, period: Period) -> Progress {
-    let items = state.registry.load(&registry_path());
-    let baseline = state.baseline.lock().unwrap().clone();
-    let log = read_run_log();
-
-    let mut stage = stage_from_log(&log).to_string();
-    if stage.is_empty() {
-        stage = if pipe.running || pipe.external { "Starting up" } else { "Idle" }.into();
+/// Снимок последнего прогона: из памяти, а если её нет — с диска.
+///
+/// Приложение открывают ПОСЛЕ прогона, чтобы посмотреть итоги, и к этому
+/// моменту процесс обычно уже перезапущен. Пока снимок жил только в памяти,
+/// окно «последний прогон» в этот момент молча показывало весь реестр.
+fn run_snapshot(state: &RunState) -> Option<registry::Baseline> {
+    let mut guard = state.baseline.lock().unwrap();
+    if guard.is_none() {
+        *guard = registry::load_baseline(&last_run_path());
     }
+    guard.clone()
+}
+
+fn progress(state: &RunState, period: Period) -> Progress {
+    let items = state.registry.load(&registry_path());
+    let baseline = run_snapshot(state);
 
     let selected = select(&items, period, &baseline);
     let c = registry::counts(selected.into_iter());
 
+    // Отклики в датских окнах считаются по дате ОТПРАВКИ, а не находки: прогон
+    // разбирает и вчерашний бэклог, и отклик на позавчерашнюю вакансию —
+    // сегодняшнее событие. От этого «откликов» может оказаться больше, чем
+    // «разобрано», и это правда о дне, а не рассогласование.
+    let applied = match period {
+        Period::Run | Period::All => c.applied,
+        _ => {
+            let cutoff = registry::cutoff(period, Utc::now());
+            items.iter().filter(|v| registry::applied_in_window(v, cutoff)).count() as i64
+        }
+    };
+
     Progress {
-        stage,
-        activity: activity_feed(&log, 14),
         since_run: period == Period::Run && baseline.is_some(),
         found: c.total,
         analyzed: c.matched + c.skipped + c.applied + c.failed,
         matched: c.matched,
         skipped: c.skipped,
-        applied: c.applied,
+        applied,
         failed: c.failed,
         total: items.len() as i64,
-        undated: items.iter().filter(|v| v.collected_at.is_none()).count() as i64,
     }
 }
 
-const PIPELINE_BIN: &str = "bin/hh-jobs";
+const PIPELINE_BIN: &str = "bin/hh-snipe-work";
 
 /// A GUI app launched from Finder inherits a bare PATH, so spawned processes
 /// would not find `claude`, `node` or `npx`. Rebuild the usual login PATH.
@@ -297,8 +279,28 @@ pub struct ConfigView {
     text: Vec<String>,
     salary: i64,
     currency_code: String,
-    experience: String,
-    work_format: String,
+    /// Списками, потому что hh.ru объединяет повторённый параметр по «или»:
+    /// «3–6 лет ИЛИ более 6». Пустой список — фильтр не задан, и это ровно то
+    /// «не указано», которого отдельным значением у площадки нет.
+    experience: Vec<String>,
+    work_format: Vec<String>,
+    employment_form: Vec<String>,
+    work_schedule_by_days: Vec<String>,
+    working_hours: Vec<String>,
+    only_with_salary: bool,
+    salary_frequency: Vec<String>,
+    salary_mode: Vec<String>,
+    area: Vec<String>,
+    professional_role: Vec<String>,
+    industry: Vec<String>,
+    education: Vec<String>,
+    label: Vec<String>,
+    search_field: Vec<String>,
+    excluded_text: String,
+    accept_temporary: bool,
+    driver_license_types: Vec<String>,
+    inclusiveness_types: Vec<String>,
+    order_by: String,
     no_default_area: bool,
     enable_snippets: bool,
     search_period: i64,
@@ -315,6 +317,19 @@ fn yaml_get<'a>(v: &'a serde_yaml::Value, path: &[&str]) -> Option<&'a serde_yam
         cur = cur.get(key)?;
     }
     Some(cur)
+}
+
+/// Значение фильтра — списком. Одиночная строка читается как список из одного
+/// элемента: так открываются конфиги, написанные до того, как фильтры стали
+/// многозначными, и настройки не спотыкаются о чужой файл.
+fn str_list(v: Option<serde_yaml::Value>) -> Vec<String> {
+    match v {
+        Some(serde_yaml::Value::Sequence(seq)) => {
+            seq.iter().filter_map(|x| x.as_str().map(String::from)).collect()
+        }
+        Some(serde_yaml::Value::String(one)) if !one.is_empty() => vec![one],
+        _ => Vec::new(),
+    }
 }
 
 fn read_config_view() -> Result<ConfigView, String> {
@@ -335,8 +350,25 @@ fn read_config_view() -> Result<ConfigView, String> {
         text,
         salary: f(&["search", "filters", "salary"]).and_then(|v| v.as_i64()).unwrap_or(0),
         currency_code: f(&["search", "filters", "currency_code"]).and_then(|v| v.as_str().map(String::from)).unwrap_or_default(),
-        experience: f(&["search", "filters", "experience"]).and_then(|v| v.as_str().map(String::from)).unwrap_or_default(),
-        work_format: f(&["search", "filters", "work_format"]).and_then(|v| v.as_str().map(String::from)).unwrap_or_default(),
+        experience: str_list(f(&["search", "filters", "experience"])),
+        work_format: str_list(f(&["search", "filters", "work_format"])),
+        employment_form: str_list(f(&["search", "filters", "employment_form"])),
+        work_schedule_by_days: str_list(f(&["search", "filters", "work_schedule_by_days"])),
+        working_hours: str_list(f(&["search", "filters", "working_hours"])),
+        salary_frequency: str_list(f(&["search", "filters", "salary_frequency"])),
+        salary_mode: str_list(f(&["search", "filters", "salary_mode"])),
+        area: str_list(f(&["search", "filters", "area"])),
+        professional_role: str_list(f(&["search", "filters", "professional_role"])),
+        industry: str_list(f(&["search", "filters", "industry"])),
+        education: str_list(f(&["search", "filters", "education"])),
+        label: str_list(f(&["search", "filters", "label"])),
+        search_field: str_list(f(&["search", "filters", "search_field"])),
+        driver_license_types: str_list(f(&["search", "filters", "driver_license_types"])),
+        inclusiveness_types: str_list(f(&["search", "filters", "inclusiveness_types"])),
+        only_with_salary: f(&["search", "filters", "only_with_salary"]).and_then(|v| v.as_bool()).unwrap_or(false),
+        accept_temporary: f(&["search", "filters", "accept_temporary"]).and_then(|v| v.as_bool()).unwrap_or(false),
+        excluded_text: f(&["search", "filters", "excluded_text"]).and_then(|v| v.as_str().map(String::from)).unwrap_or_default(),
+        order_by: f(&["search", "filters", "order_by"]).and_then(|v| v.as_str().map(String::from)).unwrap_or_default(),
         no_default_area: f(&["search", "filters", "no_default_area"]).and_then(|v| v.as_bool()).unwrap_or(false),
         enable_snippets: f(&["search", "filters", "enable_snippets"]).and_then(|v| v.as_bool()).unwrap_or(false),
         search_period: f(&["search", "filters", "search_period"]).and_then(|v| v.as_i64()).unwrap_or(1),
@@ -455,6 +487,24 @@ fn upsert_scalar(
     Ok(())
 }
 
+/// Как `update_scalar`, но для ключа внутри `search.filters`.
+///
+/// Общий `upsert_scalar` здесь не годится: ключа нет — он кладёт его сразу под
+/// `search:` с отступом секции, то есть МИМО `filters:`, и пайплайн такого
+/// фильтра не увидит. Нужен конфиг, написанный до появления этих фильтров:
+/// отказывать в сохранении из-за отсутствующего ключа — тупик для человека.
+fn upsert_filter(lines: &mut Vec<String>, key: &str, value: &str) -> Result<(), String> {
+    if find_key(lines, "search", key)?.is_some() {
+        return update_scalar(lines, "search", key, value);
+    }
+    let at = lines
+        .iter()
+        .position(|l| l.trim_start().starts_with("filters:"))
+        .ok_or("в config.yaml нет search.filters")?;
+    lines.insert(at + 1, format!("    {key}: {value}"));
+    Ok(())
+}
+
 /// Replace the `- ...` entries directly under `search.filters.text:`.
 fn update_text_list(lines: &mut Vec<String>, entries: &[String]) -> Result<(), String> {
     let mut current_section = String::new();
@@ -502,6 +552,16 @@ fn update_text_list(lines: &mut Vec<String>, entries: &[String]) -> Result<(), S
     Ok(())
 }
 
+/// Список в одну строку: `["a", "b"]`.
+///
+/// Именно в одну — `update_scalar` переписывает значение по месту строки
+/// ключа, и многострочный блок (`- a` под ключом) он разорвал бы, оставив
+/// висячие элементы от прежнего значения.
+fn yaml_flow_list(items: &[String]) -> String {
+    let inner: Vec<String> = items.iter().map(|s| format!("\"{s}\"")).collect();
+    format!("[{}]", inner.join(", "))
+}
+
 /// Apply the view onto the original YAML text, preserving comments and layout.
 /// Pure: no I/O, so it can be tested against the real config file.
 fn render_config(original: &str, view: &ConfigView) -> Result<String, String> {
@@ -520,8 +580,25 @@ fn render_config(original: &str, view: &ConfigView) -> Result<String, String> {
     update_text_list(&mut lines, &queries)?;
     update_scalar(&mut lines, "search", "salary", &view.salary.to_string())?;
     update_scalar(&mut lines, "search", "currency_code", &format!("\"{}\"", view.currency_code))?;
-    update_scalar(&mut lines, "search", "experience", &format!("\"{}\"", view.experience))?;
-    update_scalar(&mut lines, "search", "work_format", &format!("\"{}\"", view.work_format))?;
+    upsert_filter(&mut lines, "experience", &yaml_flow_list(&view.experience))?;
+    upsert_filter(&mut lines, "work_format", &yaml_flow_list(&view.work_format))?;
+    upsert_filter(&mut lines, "employment_form", &yaml_flow_list(&view.employment_form))?;
+    upsert_filter(&mut lines, "work_schedule_by_days", &yaml_flow_list(&view.work_schedule_by_days))?;
+    upsert_filter(&mut lines, "working_hours", &yaml_flow_list(&view.working_hours))?;
+    upsert_filter(&mut lines, "salary_frequency", &yaml_flow_list(&view.salary_frequency))?;
+    upsert_filter(&mut lines, "salary_mode", &yaml_flow_list(&view.salary_mode))?;
+    upsert_filter(&mut lines, "area", &yaml_flow_list(&view.area))?;
+    upsert_filter(&mut lines, "professional_role", &yaml_flow_list(&view.professional_role))?;
+    upsert_filter(&mut lines, "industry", &yaml_flow_list(&view.industry))?;
+    upsert_filter(&mut lines, "education", &yaml_flow_list(&view.education))?;
+    upsert_filter(&mut lines, "label", &yaml_flow_list(&view.label))?;
+    upsert_filter(&mut lines, "search_field", &yaml_flow_list(&view.search_field))?;
+    upsert_filter(&mut lines, "driver_license_types", &yaml_flow_list(&view.driver_license_types))?;
+    upsert_filter(&mut lines, "inclusiveness_types", &yaml_flow_list(&view.inclusiveness_types))?;
+    upsert_filter(&mut lines, "only_with_salary", if view.only_with_salary { "true" } else { "false" })?;
+    upsert_filter(&mut lines, "accept_temporary", if view.accept_temporary { "true" } else { "false" })?;
+    upsert_filter(&mut lines, "excluded_text", &format!("\"{}\"", view.excluded_text))?;
+    upsert_filter(&mut lines, "order_by", &format!("\"{}\"", view.order_by))?;
     update_scalar(&mut lines, "search", "no_default_area", if view.no_default_area { "true" } else { "false" })?;
     update_scalar(&mut lines, "search", "enable_snippets", if view.enable_snippets { "true" } else { "false" })?;
     update_scalar(&mut lines, "search", "search_period", &view.search_period.to_string())?;
@@ -569,13 +646,26 @@ fn write_config_view(view: &ConfigView) -> Result<(), String> {
 
 // ---------- schedule (launchd plist) ----------
 
+/// Пункт расписания — либо час дня, либо периодичность.
+///
+/// launchd умеет и то, и другое, но по-разному: список часов живёт в
+/// `StartCalendarInterval`, а периодичность — в `StartInterval`, и она там
+/// ОДНА на агента. Отсюда правило ниже: времён сколько угодно, интервал один.
 #[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct TimeEntry {
-    hour: u8,
-    minute: u8,
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum ScheduleEntry {
+    Time { hour: u8, minute: u8 },
+    Every { minutes: u32 },
 }
 
-fn read_schedule() -> Result<Vec<TimeEntry>, String> {
+/// Реже пяти минут запускать нельзя, и это не вкус. Прогон живёт минутами и
+/// пишет в общий реестр: два наложившихся прогона подерутся за файл. Обёртка
+/// теперь ещё и пропускает слот, если предыдущий прогон не закончился, но
+/// нижняя граница нужна и здесь — иначе расписание молча вырождается в
+/// «постоянно пропускаем».
+const MIN_EVERY_MINUTES: u32 = 5;
+
+fn read_schedule() -> Result<Vec<ScheduleEntry>, String> {
     let v = plist::Value::from_file(plist_path()).map_err(|e| e.to_string())?;
     let dict = v.as_dictionary().ok_or("plist: not a dict")?;
     let mut out = Vec::new();
@@ -584,40 +674,97 @@ fn read_schedule() -> Result<Vec<TimeEntry>, String> {
             if let Some(d) = item.as_dictionary() {
                 let hour = d.get("Hour").and_then(|x| x.as_signed_integer()).unwrap_or(0) as u8;
                 let minute = d.get("Minute").and_then(|x| x.as_signed_integer()).unwrap_or(0) as u8;
-                out.push(TimeEntry { hour, minute });
+                out.push(ScheduleEntry::Time { hour, minute });
             }
+        }
+    }
+    if let Some(secs) = dict.get("StartInterval").and_then(|x| x.as_signed_integer()) {
+        // Секунды — единица launchd, минуты — единица человека. Округляем
+        // вверх, чтобы 90 секунд не превратились в «каждые 1 мин» и не
+        // сохранились обратно как 60.
+        let minutes = ((secs.max(0) as u32) + 59) / 60;
+        if minutes > 0 {
+            out.push(ScheduleEntry::Every { minutes });
         }
     }
     Ok(out)
 }
 
-fn write_schedule(times: &[TimeEntry]) -> Result<String, String> {
-    if times.is_empty() {
-        return Err("нужно хотя бы одно время запуска".into());
+/// Разложить пункты расписания на то, чем их знает launchd: список часов дня и
+/// одну периодичность. Отдельной функцией — чтобы правила проверялись тестом, а
+/// не записью в настоящий plist с перезагрузкой агента.
+fn split_schedule(entries: &[ScheduleEntry]) -> Result<(Vec<(u8, u8)>, Option<u32>), String> {
+    if entries.is_empty() {
+        return Err("нужно хотя бы одно время запуска или интервал".into());
     }
-    let mut times: Vec<TimeEntry> = times.to_vec();
-    times.sort_by_key(|t| (t.hour, t.minute));
-    times.dedup_by_key(|t| (t.hour, t.minute));
-    for t in &times {
-        if t.hour > 23 || t.minute > 59 {
-            return Err(format!("некорректное время {:02}:{:02}", t.hour, t.minute));
+
+    let mut times: Vec<(u8, u8)> = Vec::new();
+    let mut every: Option<u32> = None;
+    for e in entries {
+        match *e {
+            ScheduleEntry::Time { hour, minute } => {
+                if hour > 23 || minute > 59 {
+                    return Err(format!("некорректное время {hour:02}:{minute:02}"));
+                }
+                times.push((hour, minute));
+            }
+            ScheduleEntry::Every { minutes } => {
+                if minutes < MIN_EVERY_MINUTES {
+                    return Err(format!(
+                        "интервал меньше {MIN_EVERY_MINUTES} мин — прогоны начнут накладываться друг на друга"
+                    ));
+                }
+                // launchd держит один `StartInterval` на агента: второй просто
+                // затёр бы первый, и человек получил бы не то расписание,
+                // которое видит на экране.
+                if every.is_some() {
+                    return Err("интервал может быть только один — часов дня можно сколько угодно".into());
+                }
+                every = Some(minutes);
+            }
         }
     }
+    times.sort_unstable();
+    times.dedup();
+    Ok((times, every))
+}
+
+fn write_schedule(entries: &[ScheduleEntry]) -> Result<String, String> {
+    let (times, every) = split_schedule(entries)?;
 
     let path = plist_path();
     let v = plist::Value::from_file(&path).map_err(|e| e.to_string())?;
     let mut dict = v.as_dictionary().cloned().ok_or("plist: not a dict")?;
 
-    let arr: Vec<plist::Value> = times
-        .iter()
-        .map(|t| {
-            let mut d = plist::Dictionary::new();
-            d.insert("Hour".into(), plist::Value::Integer((t.hour as i64).into()));
-            d.insert("Minute".into(), plist::Value::Integer((t.minute as i64).into()));
-            plist::Value::Dictionary(d)
-        })
-        .collect();
-    dict.insert("StartCalendarInterval".into(), plist::Value::Array(arr));
+    // Ключ, под который пунктов не осталось, именно УДАЛЯЕТСЯ: оставленный от
+    // прошлой правки, он продолжал бы будить агента в часы, которых человек на
+    // экране уже не видит.
+    if times.is_empty() {
+        dict.remove("StartCalendarInterval");
+    } else {
+        let arr: Vec<plist::Value> = times
+            .iter()
+            .map(|&(hour, minute)| {
+                let mut d = plist::Dictionary::new();
+                d.insert("Hour".into(), plist::Value::Integer((hour as i64).into()));
+                d.insert("Minute".into(), plist::Value::Integer((minute as i64).into()));
+                plist::Value::Dictionary(d)
+            })
+            .collect();
+        dict.insert("StartCalendarInterval".into(), plist::Value::Array(arr));
+    }
+
+    match every {
+        Some(minutes) => {
+            dict.insert(
+                "StartInterval".into(),
+                plist::Value::Integer(((minutes as i64) * 60).into()),
+            );
+        }
+        None => {
+            dict.remove("StartInterval");
+        }
+    }
 
     // config.yaml is the single source of truth for workers/count: scheduled
     // runs must not override them with CLI flags. `--verbose` stays, so the
@@ -652,20 +799,83 @@ fn write_schedule(times: &[TimeEntry]) -> Result<String, String> {
     Ok(combined)
 }
 
-fn agent_loaded() -> bool {
+const AGENT_LABEL: &str = "com.hh-snipe-work";
+
+/// Агент, догоняющий слоты, пропущенные из-за отсутствия сети (тёмное
+/// пробуждение, закрытая крышка). Живёт и умирает вместе с основным.
+const CATCHUP_AGENT_LABEL: &str = "com.hh-snipe-work.catchup";
+
+/// Домен launchd текущего пользователя — `gui/<uid>`.
+fn launchd_domain() -> String {
     let uid = Command::new("id")
         .arg("-u")
         .output()
         .ok()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_default();
+    format!("gui/{uid}")
+}
+
+fn label_loaded(label: &str) -> bool {
     Command::new("launchctl")
-        .args(["print", &format!("gui/{uid}/com.hh-jobs")])
+        .args(["print", &format!("{}/{label}", launchd_domain())])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .map(|s| s.success())
         .unwrap_or(false)
+}
+
+fn agent_loaded() -> bool {
+    label_loaded(AGENT_LABEL)
+}
+
+/// Включить или выключить запуск по расписанию.
+///
+/// Раньше строка «Планировщик» только сообщала состояние, а управлять им можно
+/// было лишь из терминала. Включение переиспользует тот же скрипт, что и
+/// установка расписания: он собирает plist под текущую машину и загружает
+/// агента — дублировать эту логику в приложении значило бы завести второй
+/// источник правды о том, как выглядит задача launchd.
+fn set_agent_enabled(enabled: bool) -> Result<(), String> {
+    if enabled {
+        let out = Command::new("bash")
+            .arg(repo_root().join("bin/install-schedule.sh"))
+            .current_dir(repo_root())
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err(format!(
+                "не удалось включить расписание: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        return Ok(());
+    }
+
+    // Догоняющий снимается вместе с основным. Иначе выключенный планировщик
+    // однажды всё равно запустил бы прогон: у догоняющего на руках могла
+    // остаться отметка о слоте, пропущенном до выключения.
+    let _ = Command::new("launchctl")
+        .args([
+            "bootout",
+            &format!("{}/{CATCHUP_AGENT_LABEL}", launchd_domain()),
+        ])
+        .output();
+
+    let out = Command::new("launchctl")
+        .args(["bootout", &format!("{}/{AGENT_LABEL}", launchd_domain())])
+        .output()
+        .map_err(|e| e.to_string())?;
+    // launchctl ругается, если агента уже нет — для нас это желаемый итог.
+    if out.status.success() || !agent_loaded() {
+        Ok(())
+    } else {
+        Err(format!(
+            "не удалось выключить расписание: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
 }
 
 // ---------- pipeline run ----------
@@ -676,6 +886,11 @@ pub struct RunState {
     last_exit: Mutex<Option<i32>>,
     auth_child: Mutex<Option<Child>>,
     auth_result: Mutex<Option<AuthResult>>,
+    /// The manual hh.ru login started from the "Авторизация" button. Holds the
+    /// browser window open, so it blocks runs and checks the same way a run
+    /// does: all three want the one browser profile.
+    login_child: Mutex<Option<Child>>,
+    login_result: Mutex<Option<AuthResult>>,
     /// Registry snapshot taken when a run starts, so progress can be shown as
     /// "this run" rather than lifetime totals.
     baseline: Mutex<Option<registry::Baseline>>,
@@ -703,7 +918,18 @@ pub struct FinishEvent {
 fn track_run_edges(state: &RunState, pipe: &PipelineStatus) {
     let mut prev_external = state.prev_external.lock().unwrap();
     if pipe.external && !*prev_external {
-        *state.baseline.lock().unwrap() = Some(registry::baseline(&state.registry.load(&registry_path())));
+        {
+        // Код выхода в памяти остался от ПРОШЛОГО прогона — того, что запустили
+        // из приложения, возможно неделю назад. Прогон по расписанию своего
+        // кода приложению не оставит (процесс не наш), и старый ноль склеился
+        // бы со свежим временем в зелёное «завершён · сегодня в 09:02» —
+        // ровно то, что приложение показывало 22.09 над нулями во всех
+        // счётчиках. Чужой прогон начался — прошлый код больше не про него.
+        *state.last_exit.lock().unwrap() = None;
+        let snapshot = registry::baseline(&state.registry.load(&registry_path()));
+        registry::save_baseline(&last_run_path(), &snapshot);
+        *state.baseline.lock().unwrap() = Some(snapshot);
+    }
     } else if !pipe.external && *prev_external {
         // Never overwrite a manual finish queued in the same poll: the tail of
         // a manual run can register as "external" for a single tick and would
@@ -723,16 +949,21 @@ fn track_run_edges(state: &RunState, pipe: &PipelineStatus) {
 fn announce_finish(app: &tauri::AppHandle, event: FinishEvent, p: &Progress) {
     use tauri_plugin_notification::NotificationExt;
 
-    let what = if event.scheduled { "Scheduled run" } else { "Run" };
-    let (title, body) = match event.exit {
-        Some(code) if code != 0 => (
-            format!("{what} failed"),
-            format!("Exit code {code} — open the log for details"),
+    let what = if event.scheduled { "Прогон по расписанию" } else { "Прогон" };
+    // Запись обёртки идёт первой: код выхода знает только про наши прогоны, а
+    // «завершён» над нулями счётчиков — та самая ложь, ради которой файл и
+    // заведён.
+    let (title, body) = match (run_status(), event.exit) {
+        (Some(s), _) if s.state == "blocked" => (format!("{what} не запускался"), s.reason),
+        (Some(s), _) if s.state == "broken" => (format!("{what} оборвался"), s.reason),
+        (_, Some(code)) if code != 0 => (
+            format!("{what} упал"),
+            format!("Код выхода {code} — смотри лог прогона"),
         ),
         _ => (
-            format!("{what} finished"),
+            format!("{what} завершён"),
             format!(
-                "Found {}, applied {}, skipped {}",
+                "Собрано {}, откликов {}, отсеяно {}",
                 p.found, p.applied, p.skipped
             ),
         ),
@@ -765,11 +996,11 @@ fn setup_status(state: &RunState) -> SetupStatus {
         match child.try_wait() {
             Ok(Some(status)) => {
                 let msg = if status.success() {
-                    "Resume imported".to_string()
+                    "Резюме импортировано".to_string()
                 } else {
                     let log = std::fs::read_to_string(init_log_path()).unwrap_or_default();
                     let tail = log.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("");
-                    format!("Import failed: {}", tail.chars().take(120).collect::<String>())
+                    format!("Импорт не удался: {}", tail.chars().take(120).collect::<String>())
                 };
                 *state.init_result.lock().unwrap() = Some(msg);
                 *guard = None;
@@ -834,20 +1065,30 @@ pub struct AuthStatus {
     result: Option<AuthResult>,
 }
 
-/// Pull the `AUTH_OK` / `AUTH_FAIL` marker out of the check log.
-fn parse_auth_output(text: &str, exit_code: Option<i32>) -> AuthResult {
+/// Pull an `<OK> / <FAIL>` marker out of a script's log, newest line first.
+///
+/// Both the session check and the manual login report the same way — a marker
+/// line plus a human-readable tail — so the reading is one function. The exit
+/// code is only a fallback: a script that printed its verdict is believed over
+/// its exit status, because the verdict carries the reason.
+fn parse_marker_output(
+    text: &str,
+    exit_code: Option<i32>,
+    markers: (&str, &str),
+    defaults: (&str, &str),
+) -> AuthResult {
     for line in text.lines().rev() {
         let line = line.trim();
-        if let Some(rest) = line.strip_prefix("AUTH_OK") {
+        if let Some(rest) = line.strip_prefix(markers.0) {
             return AuthResult {
                 ok: true,
-                message: if rest.trim().is_empty() { "вход активен".into() } else { rest.trim().into() },
+                message: if rest.trim().is_empty() { defaults.0.into() } else { rest.trim().into() },
             };
         }
-        if let Some(rest) = line.strip_prefix("AUTH_FAIL") {
+        if let Some(rest) = line.strip_prefix(markers.1) {
             return AuthResult {
                 ok: false,
-                message: if rest.trim().is_empty() { "вход не найден".into() } else { rest.trim().into() },
+                message: if rest.trim().is_empty() { defaults.1.into() } else { rest.trim().into() },
             };
         }
     }
@@ -858,6 +1099,24 @@ fn parse_auth_output(text: &str, exit_code: Option<i32>) -> AuthResult {
             None => "проверка завершилась без ответа".into(),
         },
     }
+}
+
+fn parse_auth_output(text: &str, exit_code: Option<i32>) -> AuthResult {
+    parse_marker_output(
+        text,
+        exit_code,
+        ("AUTH_OK", "AUTH_FAIL"),
+        ("вход активен", "вход не найден"),
+    )
+}
+
+fn parse_login_output(text: &str, exit_code: Option<i32>) -> AuthResult {
+    parse_marker_output(
+        text,
+        exit_code,
+        ("LOGIN_OK", "LOGIN_FAIL"),
+        ("вход выполнен", "вход не выполнен"),
+    )
 }
 
 fn auth_status(state: &RunState) -> AuthStatus {
@@ -881,10 +1140,61 @@ fn auth_status(state: &RunState) -> AuthStatus {
 }
 
 #[derive(Serialize)]
+pub struct LoginStatus {
+    running: bool,
+    result: Option<AuthResult>,
+}
+
+fn login_status(state: &RunState) -> LoginStatus {
+    let mut guard = state.login_child.lock().unwrap();
+    let mut running = false;
+    if let Some(child) = guard.as_mut() {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let text = std::fs::read_to_string(login_log_path()).unwrap_or_default();
+                *state.login_result.lock().unwrap() = Some(parse_login_output(&text, status.code()));
+                *guard = None;
+            }
+            Ok(None) => running = true,
+            Err(_) => *guard = None,
+        }
+    }
+    LoginStatus {
+        running,
+        result: state.login_result.lock().unwrap().clone(),
+    }
+}
+
+#[derive(Deserialize, Serialize, Clone)]
+pub struct RunStatus {
+    /// `ok` — отработал, `blocked` — не запускался, `broken` — кончился плохо.
+    state: String,
+    /// Человеческая причина для не-`ok`. Время идёт рядом нарочно: человек мог
+    /// войти сразу после пропущенного слота, и «нужен вход» без даты читалось
+    /// бы как «нужен прямо сейчас» — снова неправда, только с другой стороны.
+    reason: String,
+    at: i64,
+}
+
+/// Отсутствие файла — это не «всё хорошо», а «сказать нечего»: прогон идёт
+/// прямо сейчас или его прервали. Обёртка снимает файл на старте и пишет заново
+/// в конце.
+fn run_status() -> Option<RunStatus> {
+    let raw = std::fs::read_to_string(run_status_path()).ok()?;
+    let mut status: RunStatus = serde_json::from_str(&raw).ok()?;
+    // Обёртка пишет секунды (`date +%s`), фронт везде считает в миллисекундах.
+    status.at *= 1000;
+    Some(status)
+}
+
+#[derive(Serialize)]
 pub struct PipelineStatus {
     running: bool,
     external: bool,
     last_exit: Option<i32>,
+    /// Чем кончилась последняя попытка прогона. Отдельно от `last_exit`: тот
+    /// живёт в памяти и знает только про прогоны, запущенные из приложения.
+    status: Option<RunStatus>,
 }
 
 fn pipeline_status(state: &RunState) -> PipelineStatus {
@@ -918,7 +1228,85 @@ fn pipeline_status(state: &RunState) -> PipelineStatus {
         running,
         external,
         last_exit: *state.last_exit.lock().unwrap(),
+        status: run_status(),
     }
+}
+
+// ---------- resume: when it was last raised ----------
+//
+// Читается из файла, который пишет шаг поднятия (`bin/touch-resume.sh`), а не
+// спрашивается у hh.ru: панель опрашивает состояние раз в две секунды, и сеть в
+// этом цикле означала бы под две тысячи запросов в час ради двух чисел, которые
+// меняются раз в сутки.
+//
+// Отсюда `checked_at` в ответе: панель показывает не «как сейчас», а «что видел
+// последний прогон», и обязана уметь это признать.
+
+#[derive(Serialize, Deserialize)]
+pub struct ResumeState {
+    title: Option<String>,
+    /// Миллисекунды эпохи — в таком виде их отдаёт hh.ru и читает панель.
+    updated_at: Option<i64>,
+    next_touch_at: Option<i64>,
+    #[serde(default)]
+    searchable: bool,
+    #[serde(default)]
+    checked_at: i64,
+}
+
+/// Отдельный агент, поднимающий резюме между прогонами.
+///
+/// Он существует потому, что частоты разные по своей природе: прогон стоит
+/// запросов к модели и рассылает отклики, а поднятие — один HTTP-запрос.
+/// Загонять их в одно расписание значило бы платить моделью за операцию ценой в
+/// один запрос.
+const TOUCH_AGENT_LABEL: &str = "com.hh-snipe-work.touch";
+
+fn touch_plist_path() -> PathBuf {
+    repo_root().join("config/launchd-touch.plist")
+}
+
+/// Как часто резюме поднимают, в секундах. `None` — агента нет или он выгружен,
+/// и тогда поднимает только прогон.
+///
+/// Интервал читается из самого plist, а не из конфига приложения: launchd
+/// исполняет plist, и второе число где-то ещё разошлось бы с ним в первый же
+/// раз, когда файл поправят руками.
+fn touch_interval_sec() -> Option<u64> {
+    if !label_loaded(TOUCH_AGENT_LABEL) {
+        return None;
+    }
+    let value = plist::Value::from_file(touch_plist_path()).ok()?;
+    let secs = value.as_dictionary()?.get("StartInterval")?.as_signed_integer()?;
+    u64::try_from(secs).ok().filter(|s| *s > 0)
+}
+
+/// Когда агент поднятия срабатывал в последний раз, миллисекунды эпохи.
+///
+/// Берётся из времени изменения его лога: launchd дописывает туда вывод на
+/// каждом срабатывании, а время СЛЕДУЮЩЕГО не отдаёт вовсе — `launchctl print`
+/// показывает только интервал. Отсчитывать же от последнего поднятия нельзя:
+/// поднять резюме мог и прогон, и рука, а интервал агента к ним не привязан.
+fn touch_agent_last_run() -> Option<i64> {
+    let meta = std::fs::metadata(repo_root().join("data/run-reports/touch.log")).ok()?;
+    let secs = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_millis();
+    i64::try_from(secs).ok()
+}
+
+fn resume_state_path() -> PathBuf {
+    repo_root().join("data/resume-state.json")
+}
+
+/// `None` — файла нет или он не разобрался. Панель скажет об этом словами:
+/// пустое место читалось бы как «резюме в порядке».
+fn read_resume_state() -> Option<ResumeState> {
+    let raw = std::fs::read_to_string(resume_state_path()).ok()?;
+    serde_json::from_str(&raw).ok()
 }
 
 // ---------- state for the UI ----------
@@ -928,16 +1316,27 @@ pub struct AppState {
     config: Option<ConfigView>,
     config_error: Option<String>,
     config_mtime: u64,
-    schedule: Vec<TimeEntry>,
+    schedule: Vec<ScheduleEntry>,
     schedule_error: Option<String>,
     agent_loaded: bool,
     pipeline: PipelineStatus,
     auth: AuthStatus,
+    login: LoginStatus,
     progress: Progress,
     setup: SetupStatus,
     /// Lets the front end re-request the vacancy list only when the registry
     /// actually changed, instead of shipping it on every two-second poll.
     registry_mtime: u64,
+    resume: Option<ResumeState>,
+    /// Приглашения на собеседование — из данных трекера, а не реестра.
+    invitations: Option<Invitations>,
+    /// Конец последнего прогона, миллисекунды эпохи.
+    last_run_at: Option<i64>,
+    /// Интервал агента поднятия, секунды. Панель считает по нему, когда резюме
+    /// поднимут в следующий раз.
+    touch_interval_sec: Option<u64>,
+    /// Последнее срабатывание того же агента — точка отсчёта интервала.
+    touch_last_run: Option<i64>,
 }
 
 #[tauri::command]
@@ -962,7 +1361,7 @@ fn get_state(app: tauri::AppHandle, state: State<RunState>) -> AppState {
         .as_ref()
         .map(|c| Period::parse(&c.dashboard_period))
         .unwrap_or(Period::Run);
-    let progress = progress(&state, &pipeline, period);
+    let progress = progress(&state, period);
     if let Some(event) = state.finish_pending.lock().unwrap().take() {
         announce_finish(&app, event, &progress);
     }
@@ -973,8 +1372,14 @@ fn get_state(app: tauri::AppHandle, state: State<RunState>) -> AppState {
         schedule,
         schedule_error,
         agent_loaded: agent_loaded(),
+        resume: read_resume_state(),
+        invitations: invitations(),
+        last_run_at: last_run_at(),
+        touch_interval_sec: touch_interval_sec(),
+        touch_last_run: touch_agent_last_run(),
         pipeline,
         auth: auth_status(&state),
+        login: login_status(&state),
         progress,
         setup: setup_status(&state),
         registry_mtime: registry::mtime_secs(&registry_path()),
@@ -991,7 +1396,7 @@ fn get_vacancies(period: String, status: String, state: State<RunState>) -> Vec<
     const MAX_ROWS: usize = 300;
 
     let items = state.registry.load(&registry_path());
-    let baseline = state.baseline.lock().unwrap().clone();
+    let baseline = run_snapshot(&state);
 
     let mut out: Vec<Vacancy> = select(&items, Period::parse(&period), &baseline)
         .into_iter()
@@ -1009,19 +1414,24 @@ fn get_vacancies(period: String, status: String, state: State<RunState>) -> Vec<
     out
 }
 
-/// Is this a hh.ru vacancy address and nothing else?
+/// Адрес, который панели позволено открыть.
 ///
-/// The registry is written by an agent, so a URL from it is not trusted input,
-/// and handing an arbitrary string to the system `open` would run whatever it
-/// names. Only the one shape the list can legitimately link to gets through.
-fn is_vacancy_url(url: &str) -> bool {
-    let Some(id) = url.strip_prefix("https://hh.ru/vacancy/") else { return false };
+/// И реестр, и файл откликов пишутся агентом, поэтому ссылка оттуда — не
+/// доверенный ввод: отдать системному `open` произвольную строку значит
+/// выполнить то, что в ней названо. Проходят ровно две формы, на которые
+/// списки панели законно ссылаются: карточка вакансии и чат отклика — в чате
+/// отвечают на приглашение.
+fn is_allowed_url(url: &str) -> bool {
+    let tail = url
+        .strip_prefix("https://hh.ru/vacancy/")
+        .or_else(|| url.strip_prefix("https://chatik.hh.ru/chat/"));
+    let Some(id) = tail else { return false };
     !id.is_empty() && id.chars().all(|c| c.is_ascii_digit())
 }
 
 #[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
-    if !is_vacancy_url(&url) {
+    if !is_allowed_url(&url) {
         return Err(format!("недопустимый адрес: {url}"));
     }
     Command::new("open")
@@ -1064,6 +1474,9 @@ fn check_auth(state: State<RunState>) -> Result<(), String> {
     if state.auth_child.lock().unwrap().is_some() {
         return Err("проверка уже идёт".into());
     }
+    if state.login_child.lock().unwrap().is_some() {
+        return Err("идёт вход — окно браузера держит профиль".into());
+    }
     let pipe = pipeline_status(&state);
     if pipe.running || pipe.external {
         return Err("пайплайн выполняется — профиль браузера занят".into());
@@ -1091,14 +1504,60 @@ fn check_auth(state: State<RunState>) -> Result<(), String> {
     Ok(())
 }
 
+/// Manual hh.ru login: opens a real browser window and waits for the human.
+///
+/// Deliberately a window — the password is typed by a person, and this is the
+/// one place in the project where a window belongs. Everything else runs
+/// headless. The script closes the window itself once the session is confirmed,
+/// because an open window keeps the browser profile locked.
+#[tauri::command]
+fn login(state: State<RunState>) -> Result<(), String> {
+    if state.login_child.lock().unwrap().is_some() {
+        return Err("вход уже идёт — окно браузера открыто".into());
+    }
+    if state.auth_child.lock().unwrap().is_some() {
+        return Err("идёт проверка сессии — подожди пару секунд".into());
+    }
+    let pipe = pipeline_status(&state);
+    if pipe.running || pipe.external {
+        return Err("пайплайн выполняется — профиль браузера занят".into());
+    }
+
+    let log_path = login_log_path();
+    if let Some(dir) = log_path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let log = std::fs::File::create(&log_path).map_err(|e| e.to_string())?;
+    let log_err = log.try_clone().map_err(|e| e.to_string())?;
+
+    let child = Command::new("bash")
+        .arg(repo_root().join("bin/login.sh"))
+        .current_dir(repo_root())
+        .env("PATH", path_env())
+        .stdout(Stdio::from(log))
+        .stderr(Stdio::from(log_err))
+        .stdin(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+
+    *state.login_child.lock().unwrap() = Some(child);
+    *state.login_result.lock().unwrap() = None;
+    Ok(())
+}
+
 #[tauri::command]
 fn save_config(view: ConfigView) -> Result<(), String> {
     write_config_view(&view)
 }
 
 #[tauri::command]
-fn save_schedule(times: Vec<TimeEntry>) -> Result<String, String> {
-    write_schedule(&times)
+fn save_schedule(entries: Vec<ScheduleEntry>) -> Result<String, String> {
+    write_schedule(&entries)
+}
+
+#[tauri::command]
+fn set_schedule_enabled(enabled: bool) -> Result<(), String> {
+    set_agent_enabled(enabled)
 }
 
 #[tauri::command]
@@ -1106,6 +1565,11 @@ fn run_now(dry: bool, state: State<RunState>) -> Result<(), String> {
     let status = pipeline_status(&state);
     if status.running || status.external {
         return Err("пайплайн уже выполняется".into());
+    }
+    // Открытое окно входа держит тот самый профиль, которым пойдёт прогон:
+    // стартуй мы сейчас, сбор упал бы с «профиль занят».
+    if state.login_child.lock().unwrap().is_some() {
+        return Err("идёт вход — закончи в окне браузера".into());
     }
     let log_path = manual_log_path();
     if let Some(dir) = log_path.parent() {
@@ -1133,7 +1597,11 @@ fn run_now(dry: bool, state: State<RunState>) -> Result<(), String> {
     *state.child.lock().unwrap() = Some(child);
     *state.last_exit.lock().unwrap() = None;
     // Snapshot the registry so progress reads as "this run", not lifetime.
-    *state.baseline.lock().unwrap() = Some(registry::baseline(&state.registry.load(&registry_path())));
+    {
+        let snapshot = registry::baseline(&state.registry.load(&registry_path()));
+        registry::save_baseline(&last_run_path(), &snapshot);
+        *state.baseline.lock().unwrap() = Some(snapshot);
+    }
     Ok(())
 }
 
@@ -1174,18 +1642,6 @@ fn stop_run(state: State<RunState>) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn tail_log(lines: usize) -> String {
-    let path = manual_log_path();
-    let mut buf = String::new();
-    if let Ok(mut f) = std::fs::File::open(path) {
-        let _ = f.read_to_string(&mut buf);
-    }
-    let all: Vec<&str> = buf.lines().collect();
-    let start = all.len().saturating_sub(lines);
-    all[start..].join("\n")
-}
-
-#[tauri::command]
 fn open_config() -> Result<(), String> {
     Command::new("open")
         .arg(config_path())
@@ -1194,18 +1650,69 @@ fn open_config() -> Result<(), String> {
         .and_then(|s| if s.success() { Ok(()) } else { Err("open failed".into()) })
 }
 
-#[tauri::command]
-fn open_log() -> Result<(), String> {
-    Command::new("open")
-        .arg(manual_log_path())
-        .status()
-        .map_err(|e| e.to_string())
-        .and_then(|s| if s.success() { Ok(()) } else { Err("open failed".into()) })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Расписание: часов дня сколько угодно, интервал один и не чаще пяти
+    /// минут. Проверяется разбор, а не запись, — писать настоящий plist в
+    /// тесте значило бы перезагружать агент пользователя.
+    #[test]
+    fn schedule_rules() {
+        use ScheduleEntry::*;
+
+        let (times, every) = split_schedule(&[
+            Time { hour: 20, minute: 0 },
+            Time { hour: 9, minute: 0 },
+            Time { hour: 9, minute: 0 },
+            Every { minutes: 60 },
+        ])
+        .expect("смешанное расписание допустимо");
+        assert_eq!(times, vec![(9, 0), (20, 0)], "часы сортируются и дедуплицируются");
+        assert_eq!(every, Some(60));
+
+        assert!(split_schedule(&[]).is_err(), "пустое расписание — ошибка");
+        assert!(
+            split_schedule(&[Every { minutes: 30 }, Every { minutes: 60 }]).is_err(),
+            "второй интервал launchd просто затёр бы первый"
+        );
+        assert!(
+            split_schedule(&[Every { minutes: MIN_EVERY_MINUTES - 1 }]).is_err(),
+            "интервал ниже порога — прогоны наложатся"
+        );
+        assert!(split_schedule(&[Time { hour: 24, minute: 0 }]).is_err(), "24 часа не бывает");
+
+        // Только интервал, без часов дня — законное расписание.
+        let (times, every) = split_schedule(&[Every { minutes: MIN_EVERY_MINUTES }]).unwrap();
+        assert!(times.is_empty());
+        assert_eq!(every, Some(MIN_EVERY_MINUTES));
+    }
+
+    /// Итог прогона пишет shell (`bin/hh-snipe-work`), а читает Rust — две
+    /// независимые реализации одного файла. Ровно на таком стыке проект уже
+    /// расходился однажды (поля реестра, см. `tests/run-contract.mjs`), поэтому
+    /// он закрыт с обеих сторон: разбор образца и проверка, что скрипт всё ещё
+    /// пишет те же ключи и те же состояния.
+    #[test]
+    fn run_status_parses_what_the_wrapper_writes() {
+        let sample = "{\n  \"at\": 1790059037,\n  \"state\": \"broken\",\n  \"reason\": \"сессия hh.ru умерла во время прогона\"\n}\n";
+        let parsed: RunStatus = serde_json::from_str(sample).expect("итог не разобрался");
+        assert_eq!(parsed.at, 1790059037);
+        assert_eq!(parsed.state, "broken");
+        assert!(parsed.reason.contains("умерла"));
+
+        let script = std::fs::read_to_string(repo_root().join("bin/hh-snipe-work")).unwrap();
+        assert!(script.contains(r#""at": %s"#), "обёртка перестала писать at");
+        assert!(script.contains(r#""state": "%s""#), "обёртка перестала писать state");
+        assert!(script.contains(r#""reason": "%s""#), "обёртка перестала писать reason");
+        // Состояния, которые разбирает фронт и announce_finish.
+        for state in ["ok", "blocked", "broken"] {
+            assert!(
+                script.contains(&format!("write_status {state}")),
+                "обёртка больше не пишет состояние {state}"
+            );
+        }
+    }
 
     const SAMPLE: &str = r#"# Конфигурация
 search:
@@ -1286,86 +1793,6 @@ defaults:
     }
 
     #[test]
-    fn stage_comes_from_the_last_marker() {
-        let log = "[init] headless-сессия запущена\n  → Task [subagent_type: hh-collector]\n  → Task [subagent_type: hh-analyzer]\n";
-        assert_eq!(stage_from_log(log), "Analyzing vacancies");
-        assert_eq!(stage_from_log("[init] ok\n"), "Starting up");
-        assert_eq!(stage_from_log("nothing useful\n"), "");
-    }
-
-    #[test]
-    fn activity_feed_reads_like_a_human_wrote_it() {
-        // Lines copied from a real run log.
-        let log = r#"[init] headless-сессия запущена
-  → Read [file_path: /Users/x/job-dispacher/config.yaml]
-  → Bash [command: grep -c "^- id:" data/vacancies-registry.yaml]
-  → ToolSearch
-Запускаю сбор по первому запросу («Laravel»), лимит 20.
-  → Agent [subagent_type: hh-collector]
-  → mcp__playwright__browser_navigate [url: https://hh.ru/search/vacancy?text=Laravel&salary=2000]
-  → mcp__playwright__browser_evaluate
-  → mcp__playwright__browser_evaluate
-  → mcp__playwright__browser_navigate [url: https://hh.ru/vacancy/135826974]
-`★ Insight ─────────────────────────────────────`
-`─────────────────────────────────────────────────`
-Собрано 2 новых.
-"#;
-        let feed = activity_feed(log, 20);
-        assert_eq!(
-            feed,
-            vec![
-                "Session started",
-                "reading config.yaml",                  // абсолютный путь срезан
-                "Запускаю сбор по первому запросу («Laravel»), лимит 20.",
-                "▸ Collector — searching vacancies",
-                "searching: Laravel",                   // запрос вытащен из URL
-                "opening vacancy 135826974",            // browser_evaluate отброшен как шум
-                "Собрано 2 новых.",
-            ]
-        );
-        // Bash и ToolSearch — шум, их в ленте быть не должно
-        assert!(!feed.iter().any(|l| l.contains("grep") || l.contains("ToolSearch")));
-    }
-
-    #[test]
-    fn run_log_starts_at_the_last_init() {
-        let text = "[init] старый прогон\nстарый хвост\n[init] новый прогон\n  → Agent [subagent_type: hh-collector]\n";
-        // хвост предыдущего прогона отрезан
-        assert!(!text_after_last_init(text).contains("старый"));
-        assert!(text_after_last_init(text).starts_with("[init] новый"));
-        // без маркера показывать нечего — иначе всплывёт вчерашний отчёт
-        assert_eq!(text_after_last_init("итоги вчерашнего запуска\n"), "");
-    }
-
-    /// Прогоняет ленту по настоящему логу последнего запуска: она должна быть
-    /// читаемой и без абсолютных путей. Пропускается, если лога ещё нет.
-    #[test]
-    fn real_log_feed_is_readable() {
-        let log = read_run_log(); // тот же путь выбора, что и в приложении
-        if log.trim().is_empty() {
-            return;
-        }
-        let feed = activity_feed(&log, 14);
-        assert!(!feed.is_empty(), "лог есть, а лента пустая");
-        for line in &feed {
-            println!("| {line}");
-            assert!(!line.contains("/Users/"), "абсолютный путь в ленте: {line}");
-            assert!(line.chars().count() <= 170, "слишком длинная строка: {line}");
-        }
-    }
-
-    #[test]
-    fn activity_feed_keeps_only_the_tail() {
-        let log = (1..=30).map(|i| format!("строка {i}\n")).collect::<String>();
-        let feed = activity_feed(&log, 5);
-        assert_eq!(feed.len(), 5);
-        assert_eq!(feed.last().unwrap(), "строка 30");
-    }
-
-    /// A run covers everything it touched: freshly collected vacancies *and*
-    /// the `pending` backlog it inherited. Counting only new entries would drop
-    /// the backlog from both the numbers and the list.
-    #[test]
     fn run_window_covers_new_entries_and_backlog() {
         let before = registry::parse("- id: \"1\"\n  status: applied\n- id: \"2\"\n  status: pending\n");
         let base = Some(registry::baseline(&before));
@@ -1380,8 +1807,27 @@ defaults:
             .collect();
         assert_eq!(ids, ["2", "3"]);
 
-        // no snapshot — the window reads as the whole registry, as it did before
-        assert_eq!(select(&after, Period::Run, &None).len(), 3);
+        // Без снимка окно пустое, а не «весь реестр»: снимок теперь лежит на
+        // диске и переживает перезапуск, поэтому его отсутствие означает ровно
+        // одно — прогонов ещё не было. Показать всё значило бы соврать подписью.
+        assert!(select(&after, Period::Run, &None).is_empty());
+    }
+
+    /// Снимок обязан переживать перезапуск приложения — иначе окно «последний
+    /// прогон» врёт как раз тогда, когда его открывают: после прогона.
+    #[test]
+    fn run_snapshot_survives_a_restart() {
+        let items = registry::parse("- id: \"1\"\n  status: applied\n- id: \"2\"\n  status: pending\n");
+        let snapshot = registry::baseline(&items);
+
+        let file = std::env::temp_dir().join("hh-snipe-work-test-last-run.json");
+        registry::save_baseline(&file, &snapshot);
+        let restored = registry::load_baseline(&file).expect("снимок читается обратно");
+        let _ = std::fs::remove_file(&file);
+
+        assert_eq!(restored.settled, snapshot.settled);
+        assert!(restored.settled.contains("1"));
+        assert!(!restored.settled.contains("2"), "pending не считается обработанным");
     }
 
     /// On the real registry: "всё время" holds everything, and a dated window
@@ -1469,14 +1915,20 @@ defaults:
     /// reads is written by an agent — anything but a vacancy address must die
     /// at the door.
     #[test]
-    fn only_hh_vacancy_urls_open() {
-        assert!(is_vacancy_url("https://hh.ru/vacancy/134213825"));
-        assert!(!is_vacancy_url("https://hh.ru/vacancy/"));
-        assert!(!is_vacancy_url("https://hh.ru/vacancy/12?x=1"));
-        assert!(!is_vacancy_url("https://evil.example/vacancy/1"));
-        assert!(!is_vacancy_url("http://hh.ru/vacancy/1"));
-        assert!(!is_vacancy_url("file:///etc/passwd"));
-        assert!(!is_vacancy_url("-a/Calculator"));
+    fn only_hh_vacancy_and_chat_urls_open() {
+        assert!(is_allowed_url("https://hh.ru/vacancy/134213825"));
+        // Чат отклика — вторая разрешённая форма: в нём отвечают на приглашение.
+        assert!(is_allowed_url("https://chatik.hh.ru/chat/5608149185"));
+        assert!(!is_allowed_url("https://hh.ru/vacancy/"));
+        assert!(!is_allowed_url("https://chatik.hh.ru/chat/"));
+        assert!(!is_allowed_url("https://hh.ru/vacancy/12?x=1"));
+        assert!(!is_allowed_url("https://chatik.hh.ru/chat/12/../../etc"));
+        assert!(!is_allowed_url("https://evil.example/vacancy/1"));
+        // Поддомен не должен пролезать подстрокой.
+        assert!(!is_allowed_url("https://chatik.hh.ru.evil.example/chat/1"));
+        assert!(!is_allowed_url("http://hh.ru/vacancy/1"));
+        assert!(!is_allowed_url("file:///etc/passwd"));
+        assert!(!is_allowed_url("-a/Calculator"));
     }
 
     #[test]
@@ -1579,15 +2031,15 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_state,
             check_auth,
+            login,
             set_resume,
             save_config,
             save_schedule,
+            set_schedule_enabled,
             run_now,
             stop_run,
-            tail_log,
             get_vacancies,
             open_config,
-            open_log,
             open_url,
             hide_window,
             quit_app
@@ -1601,7 +2053,7 @@ pub fn run() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("error while building hh-jobs")
+        .expect("error while building hh-snipe-work")
         .run(|_app_handle, _event| {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = _event {
@@ -1609,4 +2061,5 @@ pub fn run() {
             }
         });
 }
+
 

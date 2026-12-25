@@ -10,8 +10,14 @@ config/resume.md
 config/letter-template.md
 # генерируется bin/install-schedule.sh из .example (абсолютные пути машины)
 config/launchd.plist
+# то же для догоняющего агента и поднятия резюме (bin/install-*-schedule.sh)
+config/launchd-catchup.plist
+config/launchd-touch.plist
 
 # --- Данные прогонов: вакансии, письма, отчёты, логи ---
+# Сюда же попадает data/session.json — живые cookies hh.ru. Отдельного правила
+# для него нет нарочно: /data/* покрывает его целиком, а второе правило о том же
+# однажды разойдётся с первым.
 /data/*
 !/data/run-reports/
 /data/run-reports/*
@@ -24,6 +30,10 @@ desktop/node_modules/
 desktop/src-tauri/target/
 desktop/src-tauri/gen/
 .DS_Store
+__pycache__/
+# пустые перенаправления stderr от ручных запусков скриптов
+/*.err
+/*.stderr*
 
 # --- Тесты: отчёты содержат реальные письма, в git идёт только история ---
 /tests/results/*

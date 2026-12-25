@@ -37,11 +37,6 @@ export const matchingRules = (cfg = loadConfig()) => cfg.matching ?? {};
  *  нет, и его отсутствие не должно означать «выключено». */
 export const prefilterEnabled = (cfg = loadConfig()) => matchingRules(cfg).prefilter !== false;
 
-/** Headless по умолчанию: прогон по расписанию не должен внезапно открывать
- *  окно браузера на экране. Учти при отладке, что headless — более крупный
- *  класс сигналов для антифрода, чем скорость ввода текста. */
-export const browserHeadless = (cfg = loadConfig()) => cfg.browser?.headless !== false;
-
 export const humanizeSettings = (cfg = loadConfig()) => ({
   typingDelayMs: cfg.humanize?.typing_delay_ms ?? [30, 120],
   thinkPauseMs: cfg.humanize?.think_pause_ms ?? [500, 1500],

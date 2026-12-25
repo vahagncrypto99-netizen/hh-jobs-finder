@@ -12,8 +12,11 @@ export default [
         // Node
         process: "readonly", console: "readonly", fetch: "readonly",
         URLSearchParams: "readonly", setTimeout: "readonly", clearTimeout: "readonly",
+        // Появились вместе с переходом на API: таймаут запроса и тело POST
+        AbortSignal: "readonly", FormData: "readonly",
         // Код, исполняемый внутри страницы через page.evaluate
         document: "readonly", window: "readonly", location: "readonly",
+        navigator: "readonly",
       },
     },
     linterOptions: { reportUnusedDisableDirectives: true },

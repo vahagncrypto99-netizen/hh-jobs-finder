@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "hh-jobs",
+  "productName": "hh-snipe-work",
   "version": "0.1.0",
-  "identifier": "com.hh-jobs.app",
+  "identifier": "com.hh-snipe-work.app",
   "build": {
     "frontendDist": "../src"
   },
@@ -12,7 +12,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "hh-jobs",
+        "title": "hh-snipe-work",
         "width": 400,
         "height": 600,
         "minWidth": 340,

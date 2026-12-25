@@ -78,6 +78,30 @@ const RULES = [
   },
 ];
 
+/**
+ * Правила присутствия — обратная сторона тех же границ: не «чего быть не
+ * должно», а «что обязано лежать рядом».
+ *
+ * Правило здесь ровно одно, и оно куплено дорого. Сценарий, упёршийся в
+ * разлогин, обязан сказать об этом человеку. Уведомление завели один раз — у
+ * трекера откликов, шестой стадией прогона. А мёртвая сессия роняет прогон на
+ * первой, до трекера дело не доходит никогда: уведомление о смерти сессии
+ * оказалось заперто дверью, которую эта смерть и запирает. Итог — двое суток
+ * тишины 21–22 сентября поверх девяти дней в августе, и оба раза лечилось одним
+ * входом.
+ *
+ * `trigger` — признак того, что сценарий распознал разлогин; `require` —
+ * то, что обязано найтись в том же файле.
+ */
+const PRESENCE = [
+  {
+    layer: "application",
+    trigger: /loginRequired:\s*true/,
+    require: /notifySessionDead\(/,
+    why: "сценарий распознал разлогин, но никого не позвал — молчаливый login_required уже дважды оставлял пайплайн стоять сутками",
+  },
+];
+
 /** Все .mjs под src/, кроме тестов. */
 function sourceFiles(dir) {
   const out = [];
@@ -122,6 +146,30 @@ for (const file of files) {
   }
 }
 
+// Присутствие проверяется по файлу целиком, а не построчно: `require` обычно
+// стоит на несколько строк выше или ниже `trigger`, и построчная проверка
+// требовала бы держать их рядом — правило о поведении превратилось бы в
+// правило о вёрстке.
+for (const file of files) {
+  const layer = layerOf(file);
+  const applicable = PRESENCE.filter((r) => r.layer === layer);
+  if (!applicable.length) continue;
+
+  const lines = readFileSync(file, "utf8").split("\n");
+  const code = lines.filter(isCode).join("\n");
+  for (const rule of applicable) {
+    if (!rule.trigger.test(code) || rule.require.test(code)) continue;
+    const at = lines.findIndex((l) => isCode(l) && rule.trigger.test(l));
+    violations.push({
+      file: relPath(REPO, file),
+      line: at + 1,
+      layer,
+      code: lines[at].trim().slice(0, 90),
+      why: rule.why,
+    });
+  }
+}
+
 const byLayer = {};
 for (const f of files) byLayer[layerOf(f)] = (byLayer[layerOf(f)] ?? 0) + 1;
 
@@ -146,7 +194,7 @@ const result = writeReport(
   {
     passed: checked - new Set(violations.map((v) => v.file)).size,
     total: checked,
-    extra: { правил: RULES.length, нарушений: violations.length },
+    extra: { правил: RULES.length + PRESENCE.length, нарушений: violations.length },
   },
   body,
 );
@@ -154,7 +202,7 @@ const result = writeReport(
 console.log(
   violations.length
     ? `architecture: НАРУШЕНИЙ ${violations.length}`
-    : `architecture: границы целы (${RULES.length} правил, ${checked} файлов под ними)`,
+    : `architecture: границы целы (${RULES.length + PRESENCE.length} правил, ${checked} файлов под ними)`,
 );
 for (const v of violations) {
   console.log(`  ${v.file}:${v.line} — ${v.why}`);

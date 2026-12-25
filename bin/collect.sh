@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Детерминированный сбор вакансий — без ИИ, обычный Playwright.
 #   ./bin/collect.sh [--count=N] [--dry-run] [--json]
-# Коды выхода: 0 — успех, 2 — нужен вход на hh.ru (/hh:login), 1 — ошибка.
+# Коды выхода: 0 — успех, 2 — нужен вход на hh.ru (кнопка «Авторизация» или ./bin/login.sh), 1 — ошибка.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 

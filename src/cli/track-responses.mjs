@@ -10,28 +10,30 @@ import { parseArgs, run } from "./args.mjs";
 
 const args = parseArgs();
 
-// Статусы hh.ru приходят с неразрывным пробелом. Замена на обычный уже дважды
-// становилась пустой операцией — литеральный невидимый символ в регулярке не
-// переживает ни перенос файла, ни автоформатирование, и молча ломает
-// сопоставление со словарём. Тест держит именно этот случай.
+// Быстрая проверка словаря состояний без сети. Прежде она держала другой
+// случай — неразрывный пробел в русских подписях тегов, — но подписей больше
+// нет: hh.ru отдаёт состояние значением (`lastState`), и ломаться теперь может
+// только сам словарь.
 if (args.flag("self-test")) {
-  const NBSP = "\u00A0";
   const cases = [
-    [[`Не${NBSP}просмотрен`], "sent"],
-    [[`Просмотрен`], "viewed"],
-    [[`Отказ`], "rejected"],
-    [[`Приглашение`], "invited"],
-    [[`Отказ`, `Просмотрен`], "rejected"],
-    [[], "sent"],
+    ["RESPONSE", "response", false],
+    ["DISCARD", "discard", false],
+    ["DISCARD_BY_APPLICANT", "discard", false],
+    ["INTERVIEW", "interview", false],
+    ["HIRED", "hired", false],
+    [null, "response", false],
+    // Незнакомое значение не сводится к ближайшему по смыслу: hh.ru мог
+    // завести статус, которого не было на разведке.
+    ["SOMETHING_NEW", "something_new", true],
   ];
   let failures = 0;
-  for (const [tags, expected] of cases) {
-    const { state, unknown } = normalizeState(tags);
-    const ok = state === expected && !unknown;
+  for (const [input, expected, wantUnknown] of cases) {
+    const { state, unknown } = normalizeState(input);
+    const ok = state === expected && Boolean(unknown) === wantUnknown;
     if (!ok) failures++;
-    console.log(`${ok ? "OK  " : "ПРОВАЛ"} ${JSON.stringify(tags)} → ${state}${unknown ? ` (не опознан: ${unknown})` : ""}, ждали ${expected}`);
+    console.log(`${ok ? "OK  " : "ПРОВАЛ"} ${JSON.stringify(input)} → ${state}${unknown ? ` (незнакомое: ${unknown})` : ""}, ждали ${expected}`);
   }
-  console.log(failures ? `\nПРОВАЛ: ${failures}` : "\nOK: статусы распознаются, неразрывный пробел не мешает");
+  console.log(failures ? `\nПРОВАЛ: ${failures}` : "\nOK: словарь состояний цел");
   process.exit(failures ? 1 : 0);
 }
 const json = args.flag("json");

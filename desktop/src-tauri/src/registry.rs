@@ -28,6 +28,11 @@ pub struct Vacancy {
     pub skills: Vec<String>,
     pub status: String,
     pub collected_at: Option<String>,
+    /// Когда ушёл отклик. Отдельно от `collected_at`, потому что отклик часто
+    /// уходит не в тот день, когда вакансию нашли: она могла пролежать в
+    /// бэклоге. Окно «сегодня» считает отклики именно по этой дате — иначе
+    /// сегодняшний отклик на вчерашнюю вакансию в сегодняшних итогах не виден.
+    pub applied_at: Option<String>,
 }
 
 #[derive(Serialize, Clone, Copy, Default, Debug, PartialEq)]
@@ -48,6 +53,16 @@ fn unquote(raw: &str) -> Option<String> {
     let s = raw.trim();
     if s.is_empty() || s == "null" || s == "~" {
         return None;
+    }
+    // Один и тот же реестр законно записывается двумя стилями кавычек: writer
+    // пайплайна берёт двойные, а любой сторонний проход через yaml.dump —
+    // одинарные. Понимать только один стиль значит однажды прочитать id вместе
+    // с кавычками и не найти ни одного совпадения. Это уже случилось: окно
+    // «последний прогон» показывало весь реестр, потому что снимок прогона
+    // хранил `136812559`, а разбор давал `'136812559'`.
+    if let Some(inner) = s.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')) {
+        // В одинарных кавычках YAML знает единственное экранирование: '' — апостроф.
+        return Some(inner.replace("''", "'"));
     }
     let Some(inner) = s.strip_prefix('"').and_then(|x| x.strip_suffix('"')) else {
         return Some(s.to_string());
@@ -139,6 +154,7 @@ pub fn parse(text: &str) -> Vec<Vacancy> {
             "area" => v.area = unquote(value),
             "status" => v.status = unquote(value).unwrap_or_default(),
             "collected_at" => v.collected_at = unquote(value),
+            "applied_at" => v.applied_at = unquote(value),
             "skills" => v.skills = parse_inline_list(value),
             // description, letter, verdict_reason — дашборду не нужны
             _ => {}
@@ -223,6 +239,25 @@ pub fn in_window(v: &Vacancy, cutoff: Option<DateTime<Utc>>) -> bool {
     }
 }
 
+/// Ушёл ли отклик внутри окна.
+///
+/// Считается по `applied_at`, а не по дате находки: прогон каждый день
+/// разбирает и вчерашний бэклог, и отклик на вакансию недельной давности —
+/// сегодняшнее событие. Пока окно считало по `collected_at`, такой отклик
+/// в «сегодня» не попадал вовсе, и день с реальной работой выглядел пустым.
+pub fn applied_in_window(v: &Vacancy, cutoff: Option<DateTime<Utc>>) -> bool {
+    if v.status != "applied" {
+        return false;
+    }
+    let Some(cutoff) = cutoff else { return true };
+    match v.applied_at.as_deref().and_then(parse_stamp) {
+        Some(t) => t >= cutoff,
+        // Записи без даты отклика (собраны до появления поля) видны только в
+        // окне без границы — как и записи без `collected_at`.
+        None => false,
+    }
+}
+
 // ---------- снимок прогона ----------
 
 /// Реестр на момент старта прогона: множество id, которые к тому времени уже
@@ -241,6 +276,30 @@ pub fn baseline(items: &[Vacancy]) -> Baseline {
             .map(|v| v.id.clone())
             .collect(),
     }
+}
+
+/// Снимок переживает перезапуск приложения.
+///
+/// Пока он жил только в памяти, окно «последний прогон» после перезапуска
+/// молча превращалось в «весь реестр» — а открывают приложение как раз после
+/// прогона, чтобы посмотреть его итоги. Файл лежит рядом с реестром и данными
+/// откликов: это состояние прогонов, а не настройка.
+pub fn save_baseline(path: &Path, b: &Baseline) {
+    let ids: Vec<&String> = b.settled.iter().collect();
+    if let Ok(json) = serde_json::to_string(&ids) {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(path, json);
+    }
+}
+
+pub fn load_baseline(path: &Path) -> Option<Baseline> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let ids: Vec<String> = serde_json::from_str(&text).ok()?;
+    Some(Baseline {
+        settled: ids.into_iter().collect(),
+    })
 }
 
 // ---------- кэш ----------
@@ -293,6 +352,47 @@ pub fn mtime_secs(path: &Path) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Реестр, записанный ЧУЖИМ проходом: сторонний `yaml.dump` берёт одинарные
+    /// кавычки для строк из цифр и дат. Разбор обязан дать те же значения, что
+    /// и с двойными: снимок прогона сверяется по id, и лишняя пара кавычек
+    /// обнуляет пересечение целиком — окно «последний прогон» превращалось в
+    /// «весь реестр».
+    const SINGLE_QUOTED: &str = r#"- id: '136812559'
+  url: https://hh.ru/vacancy/136812559
+  title: Senior Backend PHP Developer
+  company: 'Изигейт'
+  employer_id: '11315084'
+  salary: 'до 200 000 ₽ за месяц, на руки'
+  collected_at: '2026-09-07T09:27:12Z'
+  status: applied
+"#;
+
+    #[test]
+    fn parses_single_quoted_scalars() {
+        let items = parse(SINGLE_QUOTED);
+        assert_eq!(items.len(), 1);
+        let v = &items[0];
+        assert_eq!(v.id, "136812559", "id прочитан вместе с кавычками");
+        assert_eq!(v.company, "Изигейт");
+        assert_eq!(v.employer_id.as_deref(), Some("11315084"));
+        assert_eq!(v.salary.as_deref(), Some("до 200 000 ₽ за месяц, на руки"));
+        assert_eq!(v.collected_at.as_deref(), Some("2026-09-07T09:27:12Z"));
+    }
+
+    /// Снимок прогона хранит id как строки — если разбор отдаёт их в кавычках,
+    /// пересечение пусто и панель показывает пожизненные цифры вместо прогона.
+    #[test]
+    fn baseline_matches_ids_written_in_either_style() {
+        let mut both = String::from(SAMPLE);
+        both.push_str(SINGLE_QUOTED);
+        let items = parse(&both);
+        let b = baseline(&items);
+        for v in &items {
+            assert!(b.settled.contains(&v.id) || v.status == "pending",
+                "id {:?} не нашёлся в снимке", v.id);
+        }
+    }
 
     const SAMPLE: &str = r#"# Реестр вакансий hh.ru auto-apply
 - id: "134213825"

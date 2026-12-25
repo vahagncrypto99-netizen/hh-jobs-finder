@@ -2,7 +2,7 @@
 # Трекер откликов hh.ru — только чтение, без ИИ.
 #   ./bin/track-responses.sh [--dry-run] [--json]
 #   ./bin/track-responses.sh --self-test    # разбор синтетической разметки
-# Коды выхода: 0 — успех, 2 — нужен вход на hh.ru (/hh:login), 1 — ошибка.
+# Коды выхода: 0 — успех, 2 — нужен вход на hh.ru (кнопка «Авторизация» или ./bin/login.sh), 1 — ошибка.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 

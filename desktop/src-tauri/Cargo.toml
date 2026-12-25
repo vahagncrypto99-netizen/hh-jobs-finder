@@ -1,11 +1,11 @@
 [package]
-name = "hh-jobs-app"
+name = "hh-snipe-work-app"
 version = "0.1.0"
 description = "Menu-bar control app for the hh.ru auto-apply pipeline"
 edition = "2021"
 
 [lib]
-name = "hh_jobs_app_lib"
+name = "hh_snipe_work_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

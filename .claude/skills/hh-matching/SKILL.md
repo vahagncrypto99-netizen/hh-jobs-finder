@@ -36,6 +36,13 @@ alone, so anything genuinely ambiguous still lands on your desk.
    *Deterministic only* when no technology of ours is declared at all — not in the title, not in
    `skills`, not in the description — or when a foreign language is named and none of ours are.
 
+   **Exception — AI/LLM roles.** When the subject of the vacancy is the AI layer itself (markers in
+   `matching.ai_stack`: GenAI, LLM, RAG, prompt engineering), there is often no "primary language"
+   at all — the work is prompts, pipelines, evals and model choice. Rule 3 does not apply to those;
+   judge them by the AI bullet under **Matches**. The pre-filter deliberately lets them reach you:
+   it suppresses its weakest rule ("none of our technologies appear") on an `ai_stack` hit, and
+   only that one — a foreign language named in the vacancy still skips it deterministically.
+
 `matching.recheck` (`max_experience_years`, `reject_if_office_only`) and every "primary framework"
 call made by reading requirements text stay entirely with you — the pre-filter never touches them.
 
@@ -47,6 +54,11 @@ call made by reading requirements text stay entirely with you — the pre-filter
   as a secondary skill → match.
 - Secondary, easily learnable technologies do NOT count as a gap: anything in
   `matching.learnable_tech` — tools at the "learn in a week or two" level.
+- **AI/LLM role** (an `matching.ai_stack` marker is the subject, not a passing mention) → match when
+  the core of the work is prompt/pipeline/eval engineering the candidate can actually show (see the
+  LLM-integration experience in `config/resume.md`) AND the engineering stack around it is ours or
+  unnamed. Skip when it demands a different profession behind the AI label: training models,
+  PyTorch/MLOps, data science, or Python backend as a hard requirement rather than a plus.
 - Never credit resume skills listed in `matching.ignore_resume_skills` toward a match — they
   don't count as relevant experience even though they appear in `config/resume.md`.
 - Experience range and remote work are already filtered by the URL, but double-check per

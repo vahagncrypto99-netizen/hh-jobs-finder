@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    hh_jobs_app_lib::run()
+    hh_snipe_work_lib::run()
 }
